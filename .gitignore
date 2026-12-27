@@ -1,0 +1,45 @@
+# Ham veri setleri ve yerel önbellekler
+v6_data/
+v80_data/
+btc_data/
+*.csv
+*.parquet
+*.h5
+quant-terminal/backend/cache/
+
+# Python ortamları ve önbellekleri
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Gizli anahtarlar ve yerel yapılandırma
+# Not: Şablon için quant-terminal/backend/config.example.json dosyası kullanılabilir.
+.env
+.env.*
+*.key
+*.pem
+quant-terminal/backend/config.json
+
+# İşlem günlükleri, veritabanları, loglar ve işletim sistemi dosyaları
+*.xlsx
+*.xls
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+
+# Frontend bağımlılıkları ve derleme çıktıları
+quant-terminal/frontend/node_modules/
+quant-terminal/frontend/dist/
+
+# Yerel entegrasyon ve dışa aktarım çıktıları
+local_exports/
+backtest_exports/

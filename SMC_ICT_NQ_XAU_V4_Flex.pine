@@ -1,0 +1,1547 @@
+// Tarih / Saat: 2026-12-18 16:33 (+03:00)
+
+//@version=6
+indicator("ICT XAU Gold Tiered Plan [V4 Flex]", "XAU Flex", true, max_labels_count = 120, max_lines_count = 120, max_boxes_count = 100)
+
+// ── Helpers & Theme ──────────────────────────────────────────────────────────────────────────────
+var color HUD_BG     = color.new(#131722, 16)
+var color HUD_HDR_BG = color.new(#1e222d, 12)
+var color HUD_BORDER = color.new(#363a45, 50)
+var color HUD_MUTED  = color.new(#9598a1, 0)
+var string TZ_NY     = "America/New_York"
+
+get_table_pos(string s) => s == "Top Left" ? position.top_left : s == "Top Right" ? position.top_right : s == "Bottom Left" ? position.bottom_left : s == "Middle Right" ? position.middle_right : position.bottom_right
+get_size(string s) => s == "Auto" ? size.auto : s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
+
+// ── Inputs (XAUUSD Gold Specialized) ─────────────────────────────────────────────────────────────
+var string g_CHK = "1. XAU Entry Checklist & Kademe HUD"
+chk_enable      = input.bool(true, "Show Entry Checklist HUD", group = g_CHK)
+chk_loc         = get_table_pos(input.string("Bottom Right", "Checklist Pos / Size", options = ["Bottom Right", "Bottom Left", "Top Right", "Top Left", "Middle Right"], inline = "CK1", group = g_CHK))
+chk_size        = get_size(input.string("Tiny", "", options = ["Auto", "Tiny", "Small", "Normal"], inline = "CK1", group = g_CHK))
+flex_hud_enable = input.bool(true, "Show Kademeli Onay Paneli (Empty Corner)", group = g_CHK)
+flex_hud_loc    = get_table_pos(input.string("Top Right", "Tier Panel Pos / Size", options = ["Top Right", "Top Left", "Bottom Right", "Bottom Left", "Middle Right"], inline = "FLX", group = g_CHK))
+flex_hud_size   = get_size(input.string("Tiny", "", options = ["Auto", "Tiny", "Small", "Normal"], inline = "FLX", group = g_CHK))
+chk_htf         = input.timeframe("240", "HTF Bias Timeframe", tooltip = "240 (4H) veya 60 (1H) — yalnızca kapanmış HTF mumları (sıfır repaint)", group = g_CHK)
+chk_sess_mode   = input.string("London + NY (No Dead Chop)", "Session Window", options = ["London + NY (No Dead Chop)", "London + COMEX Prop (08:15-11:30 NY · V10)", "NY Only (08:30-13:00)", "Off (24/5)"], group = g_CHK)
+chk_valid_bars  = input.int(12, "Sequence Expiry (Bars)", minval = 3, maxval = 40, group = g_CHK)
+chk_mss_len     = input.int(6, "MSS Swing Length", minval = 3, maxval = 15, group = g_CHK)
+chk_show_sig    = input.bool(false, "Plot Tier Marker (T1..T4)", group = g_CHK)
+
+var string g_TIER = "2. XAU Kademeli Trade Planlar (Önem Sırasına Göre)"
+show_t1           = input.bool(true, "T1 · A+ Tam Onay (Sweep+MSS+4H+Seans+FVG+Ind+OB)", group = g_TIER, tooltip = "Turkuaz (LONG) / Mor (SHORT) — En temiz düşük DD kademesi")
+show_t2           = input.bool(true, "T2 · Standart (OB Kapatıldı)", group = g_TIER, tooltip = "Mavi / Yeşil — Yüksek toplam kâr odaklı çekirdek kademe")
+show_t3           = input.bool(true, "T3 · FVG Esnek (OB + FVG Kapatıldı → Akıllı Limit / Close)", group = g_TIER, tooltip = "Turuncu — FVG bekledikten sonra gelmezse Smart Limit (PDH/PDL → %50 OTE) veya Close ile girer")
+show_t4           = input.bool(false, "T4 · Range Dönüşü (4H Flat + Ind + PD %50 + FVG/Limit)", group = g_TIER, tooltip = "Sarı — V8.2 kanıtlı F6 kuralı: 4H yatayken Inducement Guard AÇIK + PD %50 (Prem/Disc) + FVG veya Akıllı Limit ile girer (XAU M15 EOD +$899 Net)")
+fvg_wait_bars     = input.int(2, "T3 Close Öncesi FVG Bekleme (Bar)", minval = 0, maxval = 5, group = g_TIER, tooltip = "MSS kırıldıktan sonra FVG oluşması için bekler; FVG gelirse T1/T2, gelmezse T3 açar")
+ind_guard_r       = input.float(1.5, "Inducement Guard (Min R PDH/PDL)", minval = 0.5, maxval = 3.0, step = 0.25, group = g_TIER, tooltip = "T1..T4'te SL arkasında dokunulmamış PDH/PDL mıknatısı bu R içindeyse erken girişi bloklar")
+t3_prem_disc      = input.bool(true, "T3 PDH–PDL %50 (Prem/Disc) Filtresi", group = g_TIER, tooltip = "Yalnızca T3'te geçerlidir: LONG yalnızca PD %50 altında (Discount), SHORT yalnızca PD %50 üstünde (Premium) açılır.")
+t3_smart_limit    = input.bool(true, "T3 Akıllı Limit (PDH/PDL → %50 OTE)", group = g_TIER, tooltip = "T3'te FVG yokken Close yerine PDH/PDL sweep'inde PDH/PDL'e, diğer sweep'lerde %50 OTE geri çekilmesine Limit emir kurar.")
+t3_chop_lock      = input.bool(true, "T3 Konsolidasyon Kilidi (KER10 < 0.25 / Vol < 0.80x · V10)", group = g_TIER, tooltip = "V10 Faz 1/5 ADOPT-CANDIDATE (+$1,406 Net, DD -2.37pp): M15 KER(10) < 0.25 veya VolRatio < 0.80x iken yalnızca T3 Akıllı Limit'i bloklar (T1/T2 korunur).")
+t3_strong_swp     = input.bool(false, "T3 Güçlü Sweep Şartı (Q60 + 0.45 ATR · V10 Core+)", group = g_TIER, tooltip = "V10 Core Stack C: T3'ün yalnızca güçlü Q60 ve >=0.45 ATR gövdeli sweep sonrası tetiklenmesini zorunlu kılar (Scalp kapalıyken +$1,756 Net, DD -3.16pp).")
+mss_close_qual_on = input.bool(true, "MSS Kapanış Kalitesi (Anti-Fitil · V8.8)", group = g_TIER, inline = "MCQ", tooltip = "V8.8 M1a: Sahte manipülasyon iğnesiyle kırılımı engeller. LONG'da kapanış mum aralığının >=%60'ında, SHORT'ta <=%40'ında olmalıdır (XAU M15 EOD T1..T3 +$1,061 Net, DD -3.12pp).")
+mss_min_close_q   = input.float(0.60, "", minval = 0.50, maxval = 0.85, step = 0.05, group = g_TIER, inline = "MCQ")
+show_t5           = input.bool(true, "T5 · Gün İçi PDH/PDL Dönüşü (FVG %50 · V11)", group = g_TIER, tooltip = "Pembe — V11 ADOPT-CANDIDATE (+$2,644 Net, Win %50.68, PF 1.67): Asya dahil gün içi PDH/PDL süpürmesi sonrası London/NY seansında 4H gecikmeliyken MSS(Q60) + FVG %50 derin limit ile açar.")
+t5_entry_mode     = input.string("FVG 50% (V11)", "T5 Giriş Tipi", options = ["FVG 50% (V11)", "FVG Edge", "MSS Close"], group = g_TIER, tooltip = "V11: FVG orta noktası ('FVG 50%') sahte fitil iğnelerinde dolumu keserek Solo Win %41.29->%45.00 ve portföyü +$2,644 Net iyileştirir.")
+t5_sl_mult        = input.float(0.65, "T5 Stop Oranı (V9.8 · 0.65=%65)", minval = 0.45, maxval = 1.00, step = 0.05, group = g_TIER, tooltip = "V9.8: T5 stopu T1-T3'ten %26 genişti. 0.65 (%65) ile XAU M15 EOD T1..T3+T5 +$6,209 -> +$8,299 Net, DD %13.43 -> %11.14 ve 6/6 yıl pozitif (0.75=%75 alternatif, 1.00=eski tam stop).")
+show_t6           = input.bool(true, "T6 · M15 Seans H/L Scalp (Asia/Lon FVG · V11)", group = g_TIER, tooltip = "Zümrüt (#26a69a) — V11 ADOPT-CANDIDATE (Solo +$1,614 Net / PF 1.64, Portföy PF 1.72, DD %9.83): Asia veya London H/L süpürmesi sonrası 4H veya M1b Orderflow biasıyla uyumlu MSS(Q60) + FVG Edge açar.")
+t6_bias_mode      = input.string("4H veya M1b Bias (V11)", "T6 Bias Kilidi (V11)", options = ["4H veya M1b Bias (V11)", "Serbest (Eski)"], group = g_TIER, tooltip = "V11: Ters biaslı T6 scalplarını keserek Solo net kârı $5,214 -> $6,828 (+$1,614) ve portföy PF'ini 1.58 -> 1.72 yapar.")
+t6_sl_atr         = input.float(0.12, "T6 Scalp SL ATR / TP (R) / Maks Bar", minval = 0.05, maxval = 0.50, step = 0.01, inline = "T6P", group = g_TIER, tooltip = "1. değer: T6 Scalp SL ATR payı (%0.25 tabansız, 0.12x ATR); 2. değer: T6 TP R:R (V11: 2.50R); 3. değer: Maks tutma barı (0=EOD, 8=2h PROP-SAFER).")
+t6_tp_rr          = input.float(2.50, "", minval = 1.00, maxval = 3.50, step = 0.25, inline = "T6P", group = g_TIER)
+t6_max_hold_bars  = input.int(0, "", minval = 0, maxval = 48, inline = "T6P", group = g_TIER)
+show_tcont        = input.bool(true, "T7 · T_CONT Trend Devamı (IDM Sweep + LH/HL Trail · V10)", group = g_TIER, tooltip = "Buz Mavisi (#4dd0e1) — V10 Faz 7 ADOPT-CANDIDATE (+$6,803 Net, OOS 2x, PF 1.51, 6/6 yıl): Sıkı 4H+M15 trendinde (KER>=0.35, ADR<%75) 3-5 barlık iç çekilme ucunu fitille süpürüp Q60+0.40 ATR ile dönünce açılır; 2R sonrası yapısal LH/HL trailing uygular.")
+tcont_ker_min     = input.float(0.35, "T_CONT Min KER(10) / IDM (Bar)", minval = 0.20, maxval = 0.50, step = 0.05, inline = "TC1", group = g_TIER)
+tcont_idm_len     = input.int(4, "", minval = 3, maxval = 6, inline = "TC1", group = g_TIER)
+tcont_trail_mode  = input.string("Yapısal LH/HL Trail (X2 · En İyi)", "T_CONT Çıkış Modu", options = ["Yapısal LH/HL Trail (X2 · En İyi)", "Chandelier 2.5x ATR (X3)", "Yapısal Havuz / 2R (X1)"], group = g_TIER)
+use_post_tp_cd    = input.bool(true, "Post-TP Aynı Yön Soğuma (Bar · E1)", inline = "PTPCD", group = g_TIER, tooltip = "V10 Faz 6 ADOPT-CANDIDATE: T1..T5/T7 TP aldıktan sonra aynı yönde N bar yeni kademe açılmasını engeller (T6 Scalp tetiklemez: V9.9 +$557 Net / -0.96pp DD, V10 +$150 Net).")
+post_tp_cd_bars   = input.int(12, "", minval = 4, maxval = 24, inline = "PTPCD", group = g_TIER)
+use_pdhl_bias_flt = input.bool(true, "PDH/PDL Reaksiyon Çatışma Kilidi (M1b · RVOL>=1.20)", group = g_TIER, tooltip = "V10 Birleşik ADOPT-CANDIDATE (+$918 Net, DD -1.18pp): Gün içi PDH/PDL Reclaim/Acceptance sonrası hacimli (RVOL>=1.20) akışa ters düşen T1..T3/T7/Front-Run girişlerini engeller.")
+show_frontrun_m2a = input.bool(true, "Front-Run Near-Sweep (0.35x ATR · M2a)", inline = "FR2", group = g_TIER, tooltip = "V10 Birleşik ADOPT-CANDIDATE (+$1,269 Net, Solo Win %50, PF 1.52): PDH/PDL, Asia veya London H/L uçlarını delmeden <=0.35x ATR yakınına dokunup >=0.55x ATR MSS(Q60) + >=0.35x ATR FVG ile dönen temiz kurulumları ekler.")
+frontrun_atr_tol  = input.float(0.35, "", minval = 0.15, maxval = 0.50, step = 0.05, inline = "FR2", group = g_TIER)
+block_opp_climax  = input.bool(true, "Ters Climax Sweep Blokajı (Son 6 Bar · V9.1)", group = g_TIER, tooltip = "V9.1 G1 (3/4 rejimde ADOPT-CANDIDATE): Son 6 barda taze Bearish PDH/Seans Climax Sweep varken T1..T3 LONG açılmasını engeller (Bullish simetrik).")
+ob_magnet_mode    = input.string("Uyarı + Yarı Risk (Önerilen · V9.10)", "SL Arkası OB / PDH-L Mıknatıs Koruması", options = ["Uyarı + Yarı Risk (Önerilen · V9.10)", "SL Arkası Taze OB Blokla (M30 Prop)", "Tümü Blokla (OB + Ters PDH/L)", "Kapalı"], group = g_TIER, tooltip = "V9.10: SHORT açılırken SL arkasında taze SUPPLY veya son 16s PDL sweep sonrası dokunulmamış PDH varsa (LONG simetrik) tuzağa karşı korur. 'Uyarı + Yarı Risk' kârı kesmeden ⚠ MIKNATIS uyarısı ve %0.5 risk önerir; 'OB Blokla' M30 OOS'ta +$393 ve DD %3.94 sağlar.")
+ob_magnet_r       = input.float(1.5, "SL Arkası Taze OB Mesafesi (R)", minval = 0.5, maxval = 4.0, step = 0.25, group = g_TIER, tooltip = "SL arkasında bu R mesafesi içinde dokunulmamış karşı OB (SHORT'ta üst SUPPLY, LONG'da alt DEMAND) varsa mıknatıs tetiklenir.")
+
+var string g_DS = "3. Demand / Supply OB Ayarları"
+ds_enable     = input.bool(true, "Enable Demand/Supply OB Detection", group = g_DS)
+show_ds_zones = input.bool(true, "Draw Active Demand / Supply Boxes", group = g_DS)
+ds_bos_len    = input.int(6, "Demand/Supply BOS Lookback", minval = 3, maxval = 15, group = g_DS)
+ds_disp_atr   = input.float(0.75, "OB Displacement Body (x ATR · V10)", minval = 0.2, maxval = 2.0, step = 0.1, group = g_DS, tooltip = "V10 Faz 2 (S1_DISP_075): 0.50 -> 0.75 ile tekil T1 doğruluğu %50.43 -> %52.07 ve OOS +$856 yükselir; T2 yedeklediği için toplam fırsattan kayıp olmaz.")
+ds_max_zones  = input.int(4, "Max Active Zones Per Side", minval = 1, maxval = 8, group = g_DS)
+
+var string g_PLAN = "4. XAU Trade Plan & 2R Prop / 3R Swing"
+plan_enable     = input.bool(true, "Show Trade Plan (Entry / SL / 2R–3R Zone)", group = g_PLAN)
+plan_entry_mode = input.string("FVG Edge", "Entry Level (When FVG Exists)", options = ["FVG Edge", "FVG 50%", "Close"], group = g_PLAN)
+plan_pad_bars   = input.int(6, "Forward Projection Pad (Bars)", minval = 2, maxval = 30, group = g_PLAN)
+plan_lim_bars   = input.int(24, "Limit Emir Geçerlilik (Bar · T3/T5)", minval = 4, maxval = 60, group = g_PLAN, tooltip = "T3 Akıllı Limit ve T5 FVG Edge bekleyen emirlerinin dolması için beklenecek maksimum bar sayısı (M15'te 24 bar = 6 saat, M5'te 2 saat; XAU M15 EOD T1..T3+T5 +$838 Net iyileşme).")
+plan_sl_bars    = input.int(6, "SL Structural Lookback (Bars)", minval = 3, maxval = 20, group = g_PLAN, tooltip = "V9.2 kanıtlı S1_TIGHT_SL_6B: T1-T4 SL çapasını 12 bar yerine son 6 bar + sweep ucuna daraltır")
+shock_cool_bars = input.int(2, "Şok Mumu Soğuma (Bar · >2.5x ATR · V10)", minval = 0, maxval = 6, group = g_PLAN, tooltip = "V10 Faz 4/5: Gövdesi >2.5x ATR olan aşırı haber/spike mumundan sonraki N bar boyunca kör girişi engeller (MaxDD -2.24pp / -4.13pp).")
+plan_sl_atr_buf = input.float(0.15, "SL Buffer (x ATR)", minval = 0.0, maxval = 1.0, step = 0.05, group = g_PLAN)
+plan_min_sl_atr = input.float(0.60, "Min SL (x ATR) / Min %", minval = 0.2, maxval = 3.0, step = 0.1, inline = "MSL", group = g_PLAN)
+plan_min_sl_pct = input.float(0.25, "", minval = 0.05, maxval = 2.0, step = 0.05, inline = "MSL", group = g_PLAN)
+plan_max_sl_pct = input.float(1.50, "Max Structural SL (%)", minval = 0.2, maxval = 5.0, step = 0.1, group = g_PLAN)
+plan_risk_pct   = input.float(1.0, "Account Risk (%) Label", minval = 0.1, maxval = 5.0, step = 0.1, group = g_PLAN)
+plan_use_be     = input.bool(true, "Move SL -> BE at R", inline = "PBE", group = g_PLAN)
+plan_be_rr      = input.float(1.5, "", minval = 0.5, maxval = 2.5, step = 0.1, inline = "PBE", group = g_PLAN)
+plan_lock_mode     = input.string("1.5R Kâr Kilidi (2+ Gövde Kapanışı)", "BE / Kâr Kilidi Modu (V9.9)", options = ["1.5R Kâr Kilidi (2+ Gövde Kapanışı)", "2R Temasında +1.5R Kilit (V9.9 En İyi)", "Klasik Giriş BE (0R)"], group = g_PLAN, tooltip = "V9.9: '1.5R Kâr Kilidi' = +1.5R üstünde 2+ gövde kapanışı gelince SL girişe (0R) değil +1.5R'a çekilir (UNL 3R +$1,493 vs klasik BE). '2R Temasında +1.5R Kilit' = fiyat 2R'ye değince SL +1.5R'a kilitlenir (UNL 3R +$10,894 Net, DD %7.76/%12.85).")
+plan_lock_bars     = input.int(2, "1.5R Kilit İçin Gövde Kapanış Sayısı", minval = 1, maxval = 5, group = g_PLAN, tooltip = "+1.5R seviyesinin üstünde (LONG) / altında (SHORT) en az bu kadar mum gövdesi kapandığında stop +1.5R'a kilitlenir.")
+plan_tp1_rr     = input.float(2.0, "Prop TP / Swing Max (R)", minval = 1.0, maxval = 5.0, step = 0.25, inline = "PTPR", group = g_PLAN)
+plan_tp2_rr     = input.float(3.0, "", minval = 1.5, maxval = 8.0, step = 0.25, inline = "PTPR", group = g_PLAN)
+plan_tp_mode       = input.string("Yapısal Havuz (Gövde+Fitil+PDH/L)", "TP Hedef Modu (V9.8)", options = ["Yapısal Havuz (Gövde+Fitil+PDH/L)", "Önceki Gövde (Body)", "Önceki Fitil (Wick)", "Sabit RR (Klasik)"], group = g_PLAN, tooltip = "V9.8: Sabit 2R yerine son 24/48 barın önceki gövde/fitil tepeleri ve PDH/PDL havuzundan >= Min RR olan en yakın yapısal seviyeyi TP1 seçer (XAU M15 EOD +$8,946 Net, 6/6 yıl pozitif).")
+plan_struct_min_rr = input.float(1.50, "Yapısal TP Min RR", minval = 1.0, maxval = 2.5, step = 0.25, group = g_PLAN, tooltip = "Yapısal hedefin geçerli sayılması için gereken minimum R:R; altındaki yakın engeller atlanıp sonraki yapısal tepe/dibe veya sabit TP1'e geçilir.")
+use_no_overlap     = input.bool(true, "Tek Aktif İşlem Kilidi (T1..T6 Çakışma Önleme · V11)", group = g_PLAN, tooltip = "V11: Python simülatörüyle tam parite — açık plan varken yeni T1..T6 kutusu açmaz (-2,277$ kayıp ve +5.35pp DD artışını önler).")
+use_adapt_b_tp     = input.bool(true, "ADAPT_B Dinamik Range (KER>=0.35 & Vol>=1.0 → 3.5R · V11)", inline = "ADPB", group = g_PLAN, tooltip = "V11 ADOPT-CANDIDATE (+$3,242 Net, Win %52.01, PF 1.84, MaxDD %9.75, 6/6 yıl): T1..T5/FR +1.5R gördüğünde KER(10)>=0.35, Vol>=1.0x ve ADR<%75 ise stopu +1.5R'a kilitler ve TP2'yi bu R hedefine uzatır.")
+adapt_tp_rr        = input.float(3.5, "", minval = 2.5, maxval = 5.0, step = 0.25, inline = "ADPB", group = g_PLAN)
+alert_dyn_enable = input.bool(true, "Dinamik alert() Bildirimi (Telegram / E-posta)", group = g_PLAN, tooltip = "Tek bir TradingView 'Any alert() function call' alarmıyla T1..T5 tüm kademelerin Giriş, SL, BE, 2R, 3R ve Risk önerisini gönderir.")
+
+var string g_VIS = "5. Killzones, PDH/PDL & FVG"
+kz_enable        = input.bool(true, "Show Killzones (NY Time)", group = g_VIS)
+kz_max_days      = input.int(1, "Killzone Days Kept", minval = 1, maxval = 5, group = g_VIS)
+kz_box_transp    = input.int(92, "Box / Border Transparency", minval = 50, maxval = 100, inline = "KZT", group = g_VIS)
+kz_border_transp = input.int(78, "", minval = 20, maxval = 100, inline = "KZT", group = g_VIS)
+show_pdhl        = input.bool(true, "Show PDH / PDL", group = g_VIS)
+show_pd_mid      = input.bool(true, "Show PD 50% (Prem/Disc EQ)", group = g_VIS)
+show_pdhl_swp    = input.bool(true, "Show ⚡ PDH / PDL Wick Visual", group = g_VIS)
+show_fvg         = input.bool(true, "Show Recent Entry FVG (Max 4)", group = g_VIS)
+
+var string g_LOT = "6. Position Sizing / MT5 Lot"
+lot_balance  = input.float(10000.0, "Hesap Bakiyesi ($)", minval = 100.0, step = 1000.0, group = g_LOT, tooltip = "Prop veya canlı hesap bakiyesi (5K, 10K, 25K, 50K, 100K, 200K veya güncel equity).")
+lot_risk_pct = input.float(0.50, "İşlem Riski (%)", minval = 0.05, maxval = 5.0, step = 0.05, group = g_LOT)
+lot_contract = input.float(100.0, "Kontrat Boyutu (1 Lot = $/Puan)", minval = 0.1, step = 1.0, group = g_LOT, tooltip = "FTMO / standart MT5 XAUUSD için 100 (1 lot = $100/puan).")
+lot_step     = input.float(0.01, "Min Lot / Adım (Broker Volume Step)", minval = 0.01, step = 0.01, group = g_LOT)
+
+calc_lot(float entryPx, float slPx) =>
+    float riskUsd       = lot_balance * (lot_risk_pct * 0.01)
+    float slDist        = not na(entryPx) and not na(slPx) ? math.abs(entryPx - slPx) : 0.0
+    float rawLot        = slDist > 0 and lot_contract > 0 ? riskUsd / (slDist * lot_contract) : 0.0
+    float safeLot       = lot_step > 0 ? math.floor(rawLot / lot_step) * lot_step : 0.0
+    float actualRiskUsd = safeLot * slDist * lot_contract
+    [safeLot, actualRiskUsd]
+
+fmt_lot_hud(float sLot, float actUsd) =>
+    sLot < lot_step ? "⚠ <Min Lot" : (str.tostring(sLot, "0.00") + " Lot ($" + str.tostring(actUsd, "#,##0.00") + ")")
+
+fmt_lot_alert(float sLot, float actUsd) =>
+    string balStr = str.tostring(lot_balance, "#,##0")
+    string pctStr = str.tostring(lot_risk_pct, "#.##")
+    sLot < lot_step ? ("⚠ <Min Lot (Risk: %" + pctStr + " · Bakiye: $" + balStr + ")") : (str.tostring(sLot, "0.00") + " Lot (Risk: $" + str.tostring(actUsd, "#,##0.00") + " / %" + pctStr + " · Bakiye: $" + balStr + ")")
+
+// ── 2 Security Calls Only (Zero Lookahead · [1] + lookahead_on = Non-Repainting HTF) ──────────────
+[pdh, pdl, d1Adr14] = request.security(syminfo.tickerid, "D", [high[1], low[1], ta.sma(high - low, 14)[1]], lookahead = barmerge.lookahead_on)
+[htfC, htfE20, htfE50, htfHi, htfLo, htfAtr14, htfE20Prev] = request.security(syminfo.tickerid, chk_htf, [close[1], ta.ema(close, 20)[1], ta.ema(close, 50)[1], ta.highest(high, 20)[1], ta.lowest(low, 20)[1], ta.atr(14)[1], ta.ema(close, 20)[4]], lookahead = barmerge.lookahead_on)
+
+// ── Unconditional Core Series ────────────────────────────────────────────────────────────────────
+float safeAtr      = math.max(nz(ta.atr(14), high - low), syminfo.mintick)
+float mr_ema50     = ta.ema(close, 50)
+float m15Ema20     = ta.ema(close, 20)
+float mr_std50     = ta.stdev(close, 50)
+float mr_z50       = not na(mr_std50) and mr_std50 > 0 ? (close - mr_ema50) / mr_std50 : 0.0
+float atr_sma100   = ta.sma(safeAtr, 100)
+float vol_ratio    = not na(atr_sma100) and atr_sma100 > 0 ? safeAtr / atr_sma100 : 1.0
+float vol_sma20    = ta.sma(volume, 20)
+float rvol20       = not na(vol_sma20) and vol_sma20 > 0 ? volume / vol_sma20 : 1.0
+float ker_num      = math.abs(close - nz(close[10], close))
+float ker_den      = math.sum(math.abs(close - nz(close[1], close)), 10)
+float ker10        = not na(ker_den) and ker_den > syminfo.mintick ? ker_num / ker_den : 1.0
+float tcont_idmLo  = ta.lowest(low[1], tcont_idm_len)
+float tcont_idmHi  = ta.highest(high[1], tcont_idm_len)
+int   tcont_bearPb = int(math.sum(close[1] < open[1] ? 1.0 : 0.0, tcont_idm_len))
+int   tcont_bullPb = int(math.sum(close[1] > open[1] ? 1.0 : 0.0, tcont_idm_len))
+float tcont_sl6Lo  = ta.lowest(low, 6)
+float tcont_sl6Hi  = ta.highest(high, 6)
+float htfSlope     = (not na(htfE20) and not na(htfE20Prev)) ? (htfE20 - htfE20Prev) : 0.0
+var int shockUntil = -999
+if safeAtr > 0 and math.abs(close - open) >= 2.5 * safeAtr and shock_cool_bars > 0
+    shockUntil := math.max(shockUntil, bar_index + shock_cool_bars)
+bool shockBlocked = shock_cool_bars > 0 and bar_index <= shockUntil
+float chk_mssHi  = ta.highest(high[1], chk_mss_len)
+float chk_mssLo  = ta.lowest(low[1], chk_mss_len)
+float dsSwgHi    = ta.highest(high[1], ds_bos_len)
+float dsSwgLo    = ta.lowest(low[1], ds_bos_len)
+float plan_swpLo   = ta.lowest(low, chk_valid_bars)
+float plan_swpHi   = ta.highest(high, chk_valid_bars)
+float plan_tightLo = ta.lowest(low, plan_sl_bars)
+float plan_tightHi = ta.highest(high, plan_sl_bars)
+float bodyHi       = math.max(open, close)
+float bodyLo       = math.min(open, close)
+float swWickH24    = ta.highest(high[1], 24)
+float swWickH48    = ta.highest(high[1], 48)
+float swBodyH24    = ta.highest(bodyHi[1], 24)
+float swBodyH48    = ta.highest(bodyHi[1], 48)
+float swWickL24    = ta.lowest(low[1], 24)
+float swWickL48    = ta.lowest(low[1], 48)
+float swBodyL24    = ta.lowest(bodyLo[1], 24)
+float swBodyL48    = ta.lowest(bodyLo[1], 48)
+int   nyDate     = year(time, TZ_NY) * 10000 + month(time, TZ_NY) * 100 + dayofmonth(time, TZ_NY)
+bool  isNewDay   = nyDate != nz(nyDate[1], nyDate)
+var int dayStartBar = 0
+if isNewDay
+    dayStartBar := bar_index
+
+int  nyHm       = hour(time, TZ_NY) * 60 + minute(time, TZ_NY)
+int  nyDow      = dayofweek(time, TZ_NY)
+bool inCalcWin  = (last_bar_index - bar_index) <= 1200
+
+var float dayHi = na
+var float dayLo = na
+if inCalcWin
+    dayHi := isNewDay or na(dayHi) ? high : math.max(dayHi, high)
+    dayLo := isNewDay or na(dayLo) ? low  : math.min(dayLo, low)
+
+bool t_asia    = nyHm >= 1200
+bool t_ldn     = nyHm >= 120 and nyHm < 300
+bool t_nyam    = nyHm >= 510 and nyHm < 690
+bool t_nypm    = nyHm >= 810 and nyHm < 960
+bool nyWin     = nyHm >= 510 and nyHm < 780
+bool comexWin  = nyHm >= 495 and nyHm < 690
+bool t5NyWin   = nyHm >= 510 and nyHm < 840
+bool t6_nyAct  = nyHm >= 495 and nyHm < 720
+bool inT6Asia  = nyHm >= 1080 or nyHm < 120
+bool inT6Lon   = nyHm >= 120 and nyHm < 300
+bool ldnWin    = t_ldn
+bool isWkday   = nyDow != dayofweek.saturday and nyDow != dayofweek.sunday
+
+bool recentKz   = inCalcWin
+bool recentDraw = (last_bar_index - bar_index) <= 800
+bool recentPlan = (last_bar_index - bar_index) <= 600
+bool recentFvg  = (last_bar_index - bar_index) <= 400
+
+// ── O(1) Killzones & Session High/Low Tracking ───────────────────────────────────────────────────
+var array<float> kzH    = array.new<float>(4, na)
+var array<float> kzL    = array.new<float>(4, na)
+var array<box>   kzB    = array.new<box>(4, na)
+var array<box>   kzHist = array.new<box>()
+
+kz_step(int idx, bool active, bool prevActive, color col, bool allowDraw) =>
+    if active
+        if not prevActive
+            array.set(kzH, idx, high)
+            array.set(kzL, idx, low)
+            box nb = allowDraw ? box.new(bar_index, high, bar_index + 1, low, border_color = color.new(col, kz_border_transp), border_width = 1, bgcolor = color.new(col, kz_box_transp)) : na
+            array.set(kzB, idx, nb)
+            if not na(nb)
+                array.push(kzHist, nb)
+        else
+            float hiV = math.max(nz(array.get(kzH, idx), high), high)
+            float loV = math.min(nz(array.get(kzL, idx), low), low)
+            array.set(kzH, idx, hiV)
+            array.set(kzL, idx, loV)
+            box cb = array.get(kzB, idx)
+            if not na(cb)
+                box.set_top(cb, hiV)
+                box.set_bottom(cb, loV)
+                box.set_right(cb, bar_index + 1)
+
+if inCalcWin
+    kz_step(0, t_asia, t_asia[1], color.purple, kz_enable and recentKz)
+    kz_step(1, t_ldn,  t_ldn[1],  color.blue,   kz_enable and recentKz)
+    kz_step(2, t_nyam, t_nyam[1], color.teal,   kz_enable and recentKz)
+    kz_step(3, t_nypm, t_nypm[1], color.orange, kz_enable and recentKz)
+    while array.size(kzHist) > kz_max_days * 4
+        box.delete(array.shift(kzHist))
+
+pdhl_upd(line ln, label lb, int x1, int x2, float y) =>
+    line.set_xy1(ln, x1, y)
+    line.set_xy2(ln, x2, y)
+    label.set_xy(lb, x2, y)
+
+if show_pdhl and barstate.islast and not na(pdh) and not na(pdl)
+    var line  pdhLine = line.new(bar_index - 10, pdh, bar_index + 6, pdh, color = color.new(#9598a1, 45), style = line.style_dotted, width = 1)
+    var line  pdlLine = line.new(bar_index - 10, pdl, bar_index + 6, pdl, color = color.new(#9598a1, 45), style = line.style_dotted, width = 1)
+    var label pdhLbl  = label.new(bar_index + 6, pdh, "PDH", style = label.style_none, textcolor = #9598a1, size = size.tiny)
+    var label pdlLbl  = label.new(bar_index + 6, pdl, "PDL", style = label.style_none, textcolor = #9598a1, size = size.tiny)
+    pdhl_upd(pdhLine, pdhLbl, math.max(0, dayStartBar), bar_index + 6, pdh)
+    pdhl_upd(pdlLine, pdlLbl, math.max(0, dayStartBar), bar_index + 6, pdl)
+
+if show_pdhl and show_pd_mid and barstate.islast and not na(pdh) and not na(pdl)
+    float pdMidVis = (pdh + pdl) * 0.5
+    var line  pdMidLine = line.new(bar_index - 10, pdMidVis, bar_index + 6, pdMidVis, color = color.new(#ffb74d, 55), style = line.style_dotted, width = 1)
+    var label pdMidLbl  = label.new(bar_index + 6, pdMidVis, "PD 50% (EQ)", style = label.style_none, textcolor = color.new(#ffb74d, 25), size = size.tiny)
+    pdhl_upd(pdMidLine, pdMidLbl, math.max(0, dayStartBar), bar_index + 6, pdMidVis)
+
+// ── Lightweight FVG Visuals (Recent 400 Bars, Max 4) ─────────────────────────────────────────────
+var array<box>  fvgBoxes  = array.new<box>()
+var array<bool> fvgIsBull = array.new<bool>()
+
+if inCalcWin and barstate.isconfirmed
+    int fIdx = array.size(fvgBoxes) - 1
+    while fIdx >= 0
+        box fb = array.get(fvgBoxes, fIdx)
+        bool isB = array.get(fvgIsBull, fIdx)
+        bool mit = (isB and low <= box.get_bottom(fb)) or (not isB and high >= box.get_top(fb))
+        if mit
+            box.delete(fb)
+            array.remove(fvgBoxes, fIdx)
+            array.remove(fvgIsBull, fIdx)
+        else
+            box.set_right(fb, bar_index + 4)
+        fIdx -= 1
+
+    if show_fvg and recentFvg and bar_index >= 3
+        float bg = low - high[2]
+        float sg = low[2] - high
+        if close > open and bg >= safeAtr * 0.30
+            array.push(fvgBoxes, box.new(bar_index - 2, low, bar_index + 4, high[2], border_color = color.new(#089981, 65), bgcolor = color.new(#089981, 88)))
+            array.push(fvgIsBull, true)
+        else if close < open and sg >= safeAtr * 0.30
+            array.push(fvgBoxes, box.new(bar_index - 2, low[2], bar_index + 4, high, border_color = color.new(#f23645, 65), bgcolor = color.new(#f23645, 88)))
+            array.push(fvgIsBull, false)
+        while array.size(fvgBoxes) > 4
+            box.delete(array.shift(fvgBoxes))
+            array.shift(fvgIsBull)
+
+// ── Zero-Repaint Demand & Supply OB Tracking (Tier 1 Confluence) ─────────────────────────────────
+var array<box>   dsBoxes   = array.new<box>()
+var array<float> dsTops    = array.new<float>()
+var array<float> dsBots    = array.new<float>()
+var array<int>   dsDirs    = array.new<int>()
+var array<box>   dsHistBox = array.new<box>()
+
+ds_add_zone(int zDir, float zTop, float zBot, string zTag, color zCol, bool allowDraw) =>
+    if not na(zTop) and not na(zBot) and zTop > zBot
+        box nb = na
+        if allowDraw
+            nb := box.new(bar_index, zTop, bar_index + 4, zBot, border_color = color.new(zCol, 40), border_width = 1, bgcolor = color.new(zCol, 86), text = zTag, text_color = color.new(zCol, 15), text_size = size.tiny, text_halign = text.align_right)
+            array.push(dsHistBox, nb)
+        array.push(dsBoxes, nb)
+        array.push(dsTops, zTop)
+        array.push(dsBots, zBot)
+        array.push(dsDirs, zDir)
+        int dCnt = 0
+        for idx = 0 to array.size(dsDirs) - 1
+            if array.get(dsDirs, idx) == zDir
+                dCnt += 1
+        if dCnt > ds_max_zones
+            for idx = 0 to array.size(dsDirs) - 1
+                if array.get(dsDirs, idx) == zDir
+                    box oldB = array.remove(dsBoxes, idx)
+                    array.remove(dsTops, idx)
+                    array.remove(dsBots, idx)
+                    array.remove(dsDirs, idx)
+                    if not na(oldB)
+                        box.set_right(oldB, bar_index)
+                        box.set_bgcolor(oldB, color.new(color.gray, 95))
+                        box.set_border_color(oldB, color.new(color.gray, 90))
+                    break
+
+var int ds_bullTapBar = -999
+var int ds_bearTapBar = -999
+
+if ds_enable and inCalcWin and barstate.isconfirmed
+    if bar_index >= ds_bos_len + 3
+        if close > dsSwgHi and (close - open) >= safeAtr * ds_disp_atr
+            if close[1] < open[1]
+                ds_add_zone(1, high[1], low[1], "DEMAND", #00bcd4, show_ds_zones and recentDraw)
+            else if close[2] < open[2]
+                ds_add_zone(1, high[2], low[2], "DEMAND", #00bcd4, show_ds_zones and recentDraw)
+        if close < dsSwgLo and (open - close) >= safeAtr * ds_disp_atr
+            if close[1] > open[1]
+                ds_add_zone(-1, high[1], low[1], "SUPPLY", #ab47bc, show_ds_zones and recentDraw)
+            else if close[2] > open[2]
+                ds_add_zone(-1, high[2], low[2], "SUPPLY", #ab47bc, show_ds_zones and recentDraw)
+
+    int dzIdx = array.size(dsBoxes) - 1
+    while dzIdx >= 0
+        box   dzB   = array.get(dsBoxes, dzIdx)
+        float dzt   = array.get(dsTops, dzIdx)
+        float dzBot = array.get(dsBots, dzIdx)
+        int   dzDir = array.get(dsDirs, dzIdx)
+        bool  dzInv = (dzDir == 1 and close < dzBot) or (dzDir == -1 and close > dzt)
+        if dzInv
+            if not na(dzB)
+                box.set_right(dzB, bar_index)
+                box.set_bgcolor(dzB, color.new(color.gray, 95))
+                box.set_border_color(dzB, color.new(color.gray, 90))
+            array.remove(dsBoxes, dzIdx)
+            array.remove(dsTops, dzIdx)
+            array.remove(dsBots, dzIdx)
+            array.remove(dsDirs, dzIdx)
+        else
+            if not na(dzB)
+                box.set_right(dzB, bar_index + 4)
+            if low <= dzt and high >= dzBot
+                if dzDir == 1
+                    ds_bullTapBar := bar_index
+                else
+                    ds_bearTapBar := bar_index
+        dzIdx -= 1
+    while array.size(dsHistBox) > 24
+        box.delete(array.shift(dsHistBox))
+
+// ── Sequential LQ Sweep + MSS + FVG State ────────────────────────────────────────────────────────
+int   chk_htfBias    = (not na(htfC) and not na(htfE20) and not na(htfE50)) ? (htfE20 > htfE50 and htfC > htfE50 ? 1 : htfE20 < htfE50 and htfC < htfE50 ? -1 : 0) : 0
+float chk_htfMid     = (not na(htfHi) and not na(htfLo)) ? (htfHi + htfLo) * 0.5 : na
+bool  chk_inDiscount = not na(chk_htfMid) and close <= chk_htfMid
+bool  chk_inPremium  = not na(chk_htfMid) and close >= chk_htfMid
+var int   chk_bullSwpBar = -999
+var int   chk_bullShiftBar = -999
+var int   chk_bullFvgBar = -999
+var int   chk_bearSwpBar = -999
+var int   chk_bearShiftBar = -999
+var int   chk_bearFvgBar = -999
+var bool  chk_bullPdhlSwp = false
+var bool  chk_bearPdhlSwp = false
+var bool  chk_bullStrongSwp = false
+var bool  chk_bearStrongSwp = false
+var int   chk_lastBullAlert = -999
+var int   chk_lastBearAlert = -999
+var int   clx_bullSwpBar = -999
+var int   clx_bearSwpBar = -999
+var bool  t5_pdhSwp      = false
+var float t5_pdhHi       = na
+var bool  t5_firedS      = false
+var bool  t5_pdlSwp      = false
+var float t5_pdlLo       = na
+var bool  t5_firedL      = false
+var int   lastPdhSwpBar  = -99999
+var int   lastPdlSwpBar  = -99999
+var bool  t6_prevAsia    = false
+var float t6_accAsiaH    = na
+var float t6_accAsiaL    = na
+var float t6_asiaH       = na
+var float t6_asiaL       = na
+var float t6_accLonH     = na
+var float t6_accLonL     = na
+var float t6_lonH        = na
+var float t6_lonL        = na
+var int   t6_bullSwpBar  = -999
+var float t6_bullSwpLo   = na
+var int   t6_bullShiftB  = -999
+var int   t6_bullFvgBar  = -999
+var float t6_bullFvgTop  = na
+var int   t6_bearSwpBar  = -999
+var float t6_bearSwpHi   = na
+var int   t6_bearShiftB  = -999
+var int   t6_bearFvgBar  = -999
+var float t6_bearFvgBot  = na
+var int   t6_lastBullSwp = -999
+var int   t6_lastBearSwp = -999
+var int   of_sessBias    = 0
+var string of_biasKind   = "NÖTR"
+var string of_anchor     = ""
+var int   of_pdlTchBar   = -999
+var int   of_pdhTchBar   = -999
+var int   of_pdlAccBar   = -999
+var int   of_pdhAccBar   = -999
+var int   fr_bullCtxBar  = -999
+var int   fr_bearCtxBar  = -999
+var int   fr_lastBullCtx = -999
+var int   fr_lastBearCtx = -999
+var array<float> chkLvls     = array.new<float>(6, na) // [0]=bSwpLo, [1]=bFvgT, [2]=bFvgB, [3]=sSwpHi, [4]=sFvgT, [5]=sFvgB
+var array<label> chk_sigLbls = array.new<label>()
+var array<label> pdhlSwpLbls = array.new<label>()
+
+if inCalcWin and barstate.isconfirmed
+    if isNewDay
+        t5_pdhSwp    := false
+        t5_pdhHi     := na
+        t5_firedS    := false
+        t5_pdlSwp    := false
+        t5_pdlLo     := na
+        t5_firedL    := false
+        of_sessBias  := 0
+        of_biasKind  := "NÖTR"
+        of_anchor    := ""
+        of_pdlTchBar := -999
+        of_pdhTchBar := -999
+        of_pdlAccBar := -999
+        of_pdhAccBar := -999
+        fr_bullCtxBar := -999
+        fr_bearCtxBar := -999
+    float kz_aLo = array.get(kzL, 0)
+    float kz_lLo = array.get(kzL, 1)
+    float kz_nLo = array.get(kzL, 2)
+    float kz_aHi = array.get(kzH, 0)
+    float kz_lHi = array.get(kzH, 1)
+    float kz_nHi = array.get(kzH, 2)
+    bool bullPdhlHit = not na(pdl) and low < pdl and close > pdl
+    bool bearPdhlHit = not na(pdh) and high > pdh and close < pdh
+    if show_pdhl_swp and recentDraw
+        if bullPdhlHit
+            array.push(pdhlSwpLbls, label.new(bar_index, low, "⚡ PDL SWEEP ▲", style = label.style_none, textcolor = #00e676, size = size.tiny, yloc = yloc.belowbar))
+        if bearPdhlHit
+            array.push(pdhlSwpLbls, label.new(bar_index, high, "⚡ PDH SWEEP ▼", style = label.style_none, textcolor = #ff5252, size = size.tiny, yloc = yloc.abovebar))
+        while array.size(pdhlSwpLbls) > 6
+            label.delete(array.shift(pdhlSwpLbls))
+    bool baseBullSwp = close > open and (close - open) >= safeAtr * 0.25 and ((not t_asia and not na(kz_aLo) and low < kz_aLo and close > kz_aLo) or (not t_ldn and not na(kz_lLo) and low < kz_lLo and close > kz_lLo) or (not t_nyam and not na(kz_nLo) and low < kz_nLo and close > kz_nLo) or bullPdhlHit)
+    bool baseBearSwp = close < open and (open - close) >= safeAtr * 0.25 and ((not t_asia and not na(kz_aHi) and high > kz_aHi and close < kz_aHi) or (not t_ldn and not na(kz_lHi) and high > kz_lHi and close < kz_lHi) or (not t_nyam and not na(kz_nHi) and high > kz_nHi and close < kz_nHi) or bearPdhlHit)
+    if inT6Asia and not t6_prevAsia
+        t6_accAsiaH := high
+        t6_accAsiaL := low
+    else if inT6Asia
+        t6_accAsiaH := na(t6_accAsiaH) ? high : math.max(t6_accAsiaH, high)
+        t6_accAsiaL := na(t6_accAsiaL) ? low  : math.min(t6_accAsiaL, low)
+    t6_prevAsia := inT6Asia
+    if nyHm >= 120 and nyHm < 1080 and not na(t6_accAsiaH)
+        t6_asiaH := t6_accAsiaH
+        t6_asiaL := t6_accAsiaL
+    if isNewDay
+        t6_accLonH := na
+        t6_accLonL := na
+        t6_lonH    := na
+        t6_lonL    := na
+    if inT6Lon
+        t6_accLonH := na(t6_accLonH) ? high : math.max(t6_accLonH, high)
+        t6_accLonL := na(t6_accLonL) ? low  : math.min(t6_accLonL, low)
+    if nyHm >= 300 and nyHm < 1080 and not na(t6_accLonH)
+        t6_lonH := t6_accLonH
+        t6_lonL := t6_accLonL
+
+    float barRng      = math.max(high - low, syminfo.mintick)
+    bool  bullMssQual = not mss_close_qual_on or ((close - low) / barRng) >= mss_min_close_q
+    bool  bearMssQual = not mss_close_qual_on or ((high - close) / barRng) >= mss_min_close_q
+
+    if baseBullSwp
+        chk_bullSwpBar    := bar_index
+        chk_bullShiftBar  := -999
+        chk_bullFvgBar    := -999
+        chk_bullPdhlSwp   := bullPdhlHit
+        chk_bullStrongSwp := bullMssQual and (close - open) >= safeAtr * 0.45
+        array.set(chkLvls, 0, low)
+        array.set(chkLvls, 1, na)
+        array.set(chkLvls, 2, na)
+    if baseBearSwp
+        chk_bearSwpBar    := bar_index
+        chk_bearShiftBar  := -999
+        chk_bearFvgBar    := -999
+        chk_bearPdhlSwp   := bearPdhlHit
+        chk_bearStrongSwp := bearMssQual and (open - close) >= safeAtr * 0.45
+        array.set(chkLvls, 3, high)
+        array.set(chkLvls, 4, na)
+        array.set(chkLvls, 5, na)
+
+    if close > open and (close - open) >= safeAtr * 0.20 and ((not na(t6_asiaL) and low < t6_asiaL and close > t6_asiaL) or (not na(t6_lonL) and low < t6_lonL and close > t6_lonL))
+        t6_bullSwpBar := bar_index
+        t6_bullSwpLo  := low
+        t6_bullShiftB := -999
+        t6_bullFvgBar := -999
+        t6_bullFvgTop := na
+    if close < open and (open - close) >= safeAtr * 0.20 and ((not na(t6_asiaH) and high > t6_asiaH and close < t6_asiaH) or (not na(t6_lonH) and high > t6_lonH and close < t6_lonH))
+        t6_bearSwpBar := bar_index
+        t6_bearSwpHi  := high
+        t6_bearShiftB := -999
+        t6_bearFvgBar := -999
+        t6_bearFvgBot := na
+    if (bar_index - t6_bullSwpBar) <= 8
+        if t6_bullShiftB < t6_bullSwpBar and close > open and (close - open) >= safeAtr * 0.30 and close > chk_mssHi and bullMssQual
+            t6_bullShiftB := bar_index
+        if bar_index >= 3 and close > open and (low - high[2]) >= safeAtr * 0.20
+            t6_bullFvgBar := bar_index
+            t6_bullFvgTop := low
+    if (bar_index - t6_bearSwpBar) <= 8
+        if t6_bearShiftB < t6_bearSwpBar and close < open and (open - close) >= safeAtr * 0.30 and close < chk_mssLo and bearMssQual
+            t6_bearShiftB := bar_index
+        if bar_index >= 3 and close < open and (low[2] - high) >= safeAtr * 0.20
+            t6_bearFvgBar := bar_index
+            t6_bearFvgBot := high
+    if (bar_index - chk_bullSwpBar) <= chk_valid_bars and chk_bullShiftBar < chk_bullSwpBar and close > open and (close - open) >= safeAtr * 0.35 and close > chk_mssHi and bullMssQual
+        chk_bullShiftBar := bar_index
+    if (bar_index - chk_bearSwpBar) <= chk_valid_bars and chk_bearShiftBar < chk_bearSwpBar and close < open and (open - close) >= safeAtr * 0.35 and close < chk_mssLo and bearMssQual
+        chk_bearShiftBar := bar_index
+    if bar_index >= 3
+        if (bar_index - chk_bullSwpBar) <= chk_valid_bars and close > open and (low - high[2]) >= safeAtr * 0.30
+            chk_bullFvgBar := bar_index
+            array.set(chkLvls, 1, low)
+            array.set(chkLvls, 2, high[2])
+        if (bar_index - chk_bearSwpBar) <= chk_valid_bars and close < open and (low[2] - high) >= safeAtr * 0.30
+            chk_bearFvgBar := bar_index
+            array.set(chkLvls, 4, low[2])
+            array.set(chkLvls, 5, high)
+
+    if bearPdhlHit
+        t5_pdhSwp     := true
+        t5_pdhHi      := na(t5_pdhHi) ? high : math.max(t5_pdhHi, high)
+        lastPdhSwpBar := bar_index
+    if t5_pdhSwp and not na(t5_pdhHi) and close > t5_pdhHi
+        t5_pdhSwp := false
+        t5_pdhHi  := na
+    if bullPdhlHit
+        t5_pdlSwp     := true
+        t5_pdlLo      := na(t5_pdlLo) ? low : math.min(t5_pdlLo, low)
+        lastPdlSwpBar := bar_index
+    if t5_pdlSwp and not na(t5_pdlLo) and close < t5_pdlLo
+        t5_pdlSwp := false
+        t5_pdlLo  := na
+
+    float bullWickR   = (math.min(open, close) - low) / barRng
+    float bearWickR   = (high - math.max(open, close)) / barRng
+    bool  isClxRng    = (high - low) >= safeAtr * 1.8
+    bool  clxBullPool = bullPdhlHit or (not t_asia and not na(kz_aLo) and low < kz_aLo and close > kz_aLo) or (not t_ldn and not na(kz_lLo) and low < kz_lLo and close > kz_lLo) or (not t_nyam and not na(kz_nLo) and low < kz_nLo and close > kz_nLo)
+    bool  clxBearPool = bearPdhlHit or (not t_asia and not na(kz_aHi) and high > kz_aHi and close < kz_aHi) or (not t_ldn and not na(kz_lHi) and high > kz_lHi and close < kz_lHi) or (not t_nyam and not na(kz_nHi) and high > kz_nHi and close < kz_nHi)
+    if isClxRng and clxBullPool and bullWickR >= 0.40
+        clx_bullSwpBar := bar_index
+    if isClxRng and clxBearPool and bearWickR >= 0.40
+        clx_bearSwpBar := bar_index
+
+    // Modül 1: Post-PDHL Reaction Session Bias (V_HYBRID: Displacement + RVOL>=1.20)
+    bool ofVolOk    = rvol20 >= 1.20
+    bool ofBullFvg  = bar_index >= 3 and close > open and (low - high[2]) >= safeAtr * 0.30
+    bool ofBearFvg  = bar_index >= 3 and close < open and (low[2] - high) >= safeAtr * 0.30
+    bool ofBullDisp = ofVolOk and ((close > open and (close - open) >= safeAtr * 0.55 and bullMssQual) or ofBullFvg)
+    bool ofBearDisp = ofVolOk and ((close < open and (open - close) >= safeAtr * 0.55 and bearMssQual) or ofBearFvg)
+    if not na(pdl) and low < pdl
+        of_pdlTchBar := bar_index
+    if not na(pdh) and high > pdh
+        of_pdhTchBar := bar_index
+    if of_pdlAccBar == bar_index - 1
+        if not na(pdl) and close < pdl
+            of_sessBias := -1
+            of_biasKind := "PDL ACCEPT ▼"
+            of_anchor   := "PDL"
+        of_pdlAccBar := -999
+    if of_pdhAccBar == bar_index - 1
+        if not na(pdh) and close > pdh
+            of_sessBias := 1
+            of_biasKind := "PDH ACCEPT ▲"
+            of_anchor   := "PDH"
+        of_pdhAccBar := -999
+    if not na(pdl) and (bar_index - of_pdlTchBar) >= 0 and (bar_index - of_pdlTchBar) <= 2
+        if close > open and close > pdl and ofBullDisp
+            of_sessBias := 1
+            of_biasKind := "PDL RECLAIM ▲"
+            of_anchor   := "PDL"
+        else if low < pdl and close < pdl and close < open and ofBearDisp
+            of_pdlAccBar := bar_index
+    if not na(pdh) and (bar_index - of_pdhTchBar) >= 0 and (bar_index - of_pdhTchBar) <= 2
+        if close < open and close < pdh and ofBearDisp
+            of_sessBias := -1
+            of_biasKind := "PDH RECLAIM ▼"
+            of_anchor   := "PDH"
+        else if high > pdh and close > pdh and close > open and ofBullDisp
+            of_pdhAccBar := bar_index
+    if of_sessBias != 0
+        bool flpBull = close > open and (close - open) >= safeAtr * 0.55 and bullMssQual
+        bool flpBear = close < open and (open - close) >= safeAtr * 0.55 and bearMssQual
+        if of_anchor == "PDL" and not na(pdl)
+            if of_sessBias == 1 and flpBear and close < pdl
+                of_sessBias := -1
+                of_biasKind := "FLIP BEAR ▼"
+            else if of_sessBias == -1 and flpBull and close > pdl
+                of_sessBias := 1
+                of_biasKind := "FLIP BULL ▲"
+        else if of_anchor == "PDH" and not na(pdh)
+            if of_sessBias == -1 and flpBull and close > pdh
+                of_sessBias := 1
+                of_biasKind := "FLIP BULL ▲"
+            else if of_sessBias == 1 and flpBear and close < pdh
+                of_sessBias := -1
+                of_biasKind := "FLIP BEAR ▼"
+
+    // Modül 2a: Front-Run Near-Sweep Touch (<= frontrun_atr_tol * ATR without piercing)
+    float frTolPx = safeAtr * frontrun_atr_tol
+    bool frNearSup = (not na(pdl) and low >= pdl and low <= pdl + frTolPx) or (not t_asia and not na(kz_aLo) and low >= kz_aLo and low <= kz_aLo + frTolPx) or (not t_ldn and not na(kz_lLo) and low >= kz_lLo and low <= kz_lLo + frTolPx)
+    bool frNearRes = (not na(pdh) and high <= pdh and high >= pdh - frTolPx) or (not t_asia and not na(kz_aHi) and high <= kz_aHi and high >= kz_aHi - frTolPx) or (not t_ldn and not na(kz_lHi) and high <= kz_lHi and high >= kz_lHi - frTolPx)
+    if frNearSup
+        fr_bullCtxBar := bar_index
+    if frNearRes
+        fr_bearCtxBar := bar_index
+
+bool oppBearClx = block_opp_climax and (bar_index - clx_bearSwpBar) <= 6
+bool oppBullClx = block_opp_climax and (bar_index - clx_bullSwpBar) <= 6
+
+bool bullC1      = chk_htfBias == 1
+bool bearC1      = chk_htfBias == -1
+bool useBlock    = chk_sess_mode != "Off (24/5)"
+bool c2_sess     = chk_sess_mode == "NY Only (08:30-13:00)" ? (isWkday and nyWin) : chk_sess_mode == "London + COMEX Prop (08:15-11:30 NY · V10)" ? (isWkday and (comexWin or ldnWin)) : chk_sess_mode == "London + NY (No Dead Chop)" ? (isWkday and (nyWin or ldnWin)) : isWkday
+bool sessOk      = not useBlock or c2_sess
+bool t5SessOk    = not useBlock or (chk_sess_mode == "NY Only (08:30-13:00)" ? (isWkday and t5NyWin) : chk_sess_mode == "London + COMEX Prop (08:15-11:30 NY · V10)" ? (isWkday and (comexWin or ldnWin)) : chk_sess_mode == "London + NY (No Dead Chop)" ? (isWkday and (t5NyWin or ldnWin)) : isWkday)
+bool t6SessOk    = not useBlock or (chk_sess_mode == "NY Only (08:30-13:00)" ? (isWkday and t6_nyAct) : chk_sess_mode == "London + COMEX Prop (08:15-11:30 NY · V10)" ? (isWkday and (comexWin or ldnWin)) : (isWkday and (ldnWin or t6_nyAct)))
+bool t3ChopBlocked = t3_chop_lock and (ker10 < 0.25 or vol_ratio < 0.80)
+bool bullC3      = (bar_index - chk_bullSwpBar) <= chk_valid_bars
+bool bearC3      = (bar_index - chk_bearSwpBar) <= chk_valid_bars
+bool bullC5      = bullC3 and chk_bullShiftBar >= chk_bullSwpBar
+bool bearC5      = bearC3 and chk_bearShiftBar >= chk_bearSwpBar
+bool bullC6      = bullC3 and chk_bullFvgBar >= chk_bullSwpBar
+bool bearC6      = bearC3 and chk_bearFvgBar >= chk_bearSwpBar
+bool bullObConfl = ds_enable and (bar_index - ds_bullTapBar) <= (chk_valid_bars * 2)
+bool bearObConfl = ds_enable and (bar_index - ds_bearTapBar) <= (chk_valid_bars * 2)
+
+// Live Checklist Evaluation (5 Core Criteria + Demand/Supply OB)
+int  maxSc     = 5
+int  bullScore = (bullC1 ? 1 : 0) + (c2_sess ? 1 : 0) + (bullC3 ? 1 : 0) + (bullC5 ? 1 : 0) + (bullC6 ? 1 : 0)
+int  bearScore = (bearC1 ? 1 : 0) + (c2_sess ? 1 : 0) + (bearC3 ? 1 : 0) + (bearC5 ? 1 : 0) + (bearC6 ? 1 : 0)
+int  chk_dir   = (bullC3 and bullC5 and not (bearC3 and bearC5)) ? 1 : (bearC3 and bearC5 and not (bullC3 and bullC5)) ? -1 : (bullC3 and not bearC3) ? 1 : (bearC3 and not bullC3) ? -1 : chk_htfBias
+bool c1_htf    = chk_dir == 1 ? bullC1 : chk_dir == -1 ? bearC1 : false
+bool c3_swp    = chk_dir == 1 ? bullC3 : chk_dir == -1 ? bearC3 : false
+bool c5_shift  = chk_dir == 1 ? bullC5 : chk_dir == -1 ? bearC5 : false
+bool c6_fvg    = chk_dir == 1 ? bullC6 : chk_dir == -1 ? bearC6 : false
+bool c7_ob     = chk_dir == 1 ? bullObConfl : chk_dir == -1 ? bearObConfl : false
+int  chk_score = chk_dir == 1 ? bullScore : chk_dir == -1 ? bearScore : (c2_sess ? 1 : 0)
+
+// ── Geometry & Priority Tier Resolver ────────────────────────────────────────────────────────────
+eval_trade_geom(int dirVal, bool hasFvg, float fvgTop, float fvgBot, float swpLim, float swpLoWin, float swpHiWin, float curPdh, float curPdl, float curDayHi, float curDayLo, float atrVal, bool isPdhlSwp) =>
+    bool   hasFvgPx  = hasFvg and not na(fvgTop) and not na(fvgBot)
+    float  fvgEdge   = dirVal == 1 ? (hasFvgPx ? math.min(fvgTop, close) : close) : (hasFvgPx ? math.max(fvgBot, close) : close)
+    float  fvgMid    = hasFvgPx ? (dirVal == 1 ? math.min((fvgTop + fvgBot) * 0.5, close) : math.max((fvgTop + fvgBot) * 0.5, close)) : close
+    float  swpAnchor = dirVal == 1 ? (not na(swpLim) ? math.min(swpLim, swpLoWin) : swpLoWin) : (not na(swpLim) ? math.max(swpLim, swpHiWin) : swpHiWin)
+    float  rawSl     = dirVal == 1 ? (swpAnchor - atrVal * plan_sl_atr_buf) : (swpAnchor + atrVal * plan_sl_atr_buf)
+    float  rawEntry  = close
+    string entKind   = plan_entry_mode
+    if hasFvgPx
+        rawEntry := plan_entry_mode == "Close" ? close : plan_entry_mode == "FVG 50%" ? fvgMid : fvgEdge
+        entKind  := plan_entry_mode
+    else if t3_smart_limit
+        float ote50 = (swpAnchor + close) * 0.5
+        if isPdhlSwp and dirVal == 1 and not na(curPdl) and curPdl < close and curPdl > rawSl
+            rawEntry := curPdl
+            entKind  := "PDL Limit"
+        else if isPdhlSwp and dirVal == -1 and not na(curPdh) and curPdh > close and curPdh < rawSl
+            rawEntry := curPdh
+            entKind  := "PDH Limit"
+        else
+            rawEntry := ote50
+            entKind  := "OTE 50% Limit"
+    else
+        rawEntry := close
+        entKind  := "Close"
+    float  riskDist  = math.max(dirVal == 1 ? (rawEntry - rawSl) : (rawSl - rawEntry), math.max(atrVal * plan_min_sl_atr, rawEntry * (plan_min_sl_pct * 0.01)))
+    float  finalSl   = dirVal == 1 ? (rawEntry - riskDist) : (rawEntry + riskDist)
+    float  slPct     = rawEntry > 0 ? (riskDist / rawEntry) * 100.0 : 999.0
+    bool   indOk     = dirVal == 1 ? (na(curPdl) or curDayLo <= curPdl or finalSl <= curPdl or ((finalSl - curPdl) / riskDist) > ind_guard_r) : (na(curPdh) or curDayHi >= curPdh or finalSl >= curPdh or ((curPdh - finalSl) / riskDist) > ind_guard_r)
+    float  pdMid     = (not na(curPdh) and not na(curPdl)) ? (curPdh + curPdl) * 0.5 : na
+    bool   pd50Ok    = na(pdMid) or (dirVal == 1 ? rawEntry <= pdMid : rawEntry >= pdMid)
+    bool   t3PdOk    = (not t3_prem_disc) or pd50Ok
+    [rawEntry, finalSl, riskDist, slPct, hasFvgPx, indOk, t3PdOk, pd50Ok, entKind]
+
+resolve_tier(bool htfStrict, bool htfFlat, bool sOk, bool fvgOk, bool indOk, bool obOk, bool t3PdOk, bool pd50Ok, int barsMss, bool t3Allow) =>
+    int t = 0
+    if show_t1 and htfStrict and sOk and fvgOk and indOk and obOk
+        t := 1
+    else if show_t2 and htfStrict and sOk and fvgOk and indOk
+        t := 2
+    else if show_t3 and htfStrict and sOk and indOk and not fvgOk and t3PdOk and t3Allow and barsMss >= fvg_wait_bars
+        t := 3
+    else if show_t4 and htfFlat and sOk and indOk and pd50Ok and (fvgOk or barsMss >= fvg_wait_bars)
+        t := 4
+    t
+
+build_tier_snap(int tierVal, int dirVal, bool htfStrict, int htfBiasVal, bool sHit, bool fvgOk, bool indOk, bool obOk, string entKind) =>
+    string obTok = dirVal == 1 ? "DEMAND OB" : "SUPPLY OB"
+    string okStr = ""
+    okStr += htfStrict ? "4H" : ""
+    if sHit
+        okStr += (str.length(okStr) > 0 ? " · " : "") + "SEANS"
+    okStr += (str.length(okStr) > 0 ? " · " : "") + (mss_close_qual_on ? "SWEEP · MSS(Q60)" : "SWEEP · MSS")
+    if fvgOk
+        okStr += " · FVG"
+    if indOk
+        okStr += " · IND"
+    if obOk
+        okStr += " · " + obTok
+
+    string missStr = ""
+    if tierVal == 5
+        missStr := htfBiasVal == 0 ? "4H FLAT · PDH/PDL REV" : "4H TERS · PDH/PDL REV"
+    else if tierVal == 6
+        missStr := "T6 SEANS H/L SCALP (1.5R)"
+    else if tierVal == 7
+        missStr := "T_CONT (" + entKind + ")"
+        okStr   := "4H TREND · M15 EMA · KER · ADR · IDM SWEEP(Q60)"
+    else if tierVal == 8
+        missStr := "NEAR-SWEEP (" + entKind + ")"
+        okStr   := "4H · SEANS · FRONT-RUN · MSS(Q60>=0.55) · FVG(>=0.35)"
+    else
+        if not obOk
+            missStr += "OB YOK"
+        if not fvgOk
+            missStr += (str.length(missStr) > 0 ? " · " : "") + (t3_smart_limit ? ("FVG YOK (" + entKind + ")") : "FVG YOK (Close)")
+        if not indOk
+            missStr += (str.length(missStr) > 0 ? " · " : "") + "IND MIKNATIS"
+        if not htfStrict
+            missStr += (str.length(missStr) > 0 ? " · " : "") + (htfBiasVal == 0 ? "4H FLAT" : "4H TERS")
+        if str.length(missStr) == 0
+            missStr := "EKSİK YOK (TAM)"
+
+    string tLbl   = tierVal == 1 ? "T1 · A+ TAM ONAY" : tierVal == 2 ? "T2 · STANDART (OB YOK)" : tierVal == 3 ? (t3_smart_limit ? ("T3 · SMART LIMIT (" + entKind + ")") : "T3 · FVG ESNEK (Close)") : tierVal == 4 ? (fvgOk ? "T4 · RANGE (4H Flat + FVG)" : (t3_smart_limit ? ("T4 · RANGE (" + entKind + ")") : "T4 · RANGE (4H Flat)")) : tierVal == 5 ? ("T5 · PDH/PDL DÖNÜŞ (" + entKind + ")") : tierVal == 6 ? ("T6 · SEANS H/L SCALP (" + entKind + ")") : tierVal == 7 ? ("T7 · T_CONT TREND (" + entKind + ")") : ("FR · FRONT-RUN (" + entKind + ")")
+    string tBadge = tierVal == 1 ? "[T1 A+ · TAM ONAY]" : tierVal == 2 ? "[T2 STD · OB YOK]" : tierVal == 3 ? (t3_smart_limit ? ("[T3 FLEX · " + entKind + "]") : "[T3 FLEX · FVG YOK→Close]") : tierVal == 4 ? (fvgOk ? "[T4 RNG · 4H Flat + FVG]" : (t3_smart_limit ? ("[T4 RNG · " + entKind + "]") : "[T4 RNG · 4H Flat]")) : tierVal == 5 ? ("[T5 REV · " + entKind + "]") : tierVal == 6 ? ("[T6 SCALP · " + entKind + "]") : tierVal == 7 ? ("[T7 T_CONT · " + entKind + "]") : ("[FR M2a · " + entKind + "]")
+    [okStr, missStr, tLbl, tBadge]
+
+resolve_struct_tp(int dirVal, float entPx, float riskD, float w24, float w48, float b24, float b48, float pdLvl, string mode, float minRr, float defRr, float maxRr) =>
+    float bestRr = na
+    string bestSrc = "PROP TP"
+    if mode != "Sabit RR (Klasik)" and riskD > 0
+        bool useBody = mode == "Yapısal Havuz (Gövde+Fitil+PDH/L)" or mode == "Önceki Gövde (Body)"
+        bool useWick = mode == "Yapısal Havuz (Gövde+Fitil+PDH/L)" or mode == "Önceki Fitil (Wick)"
+        bool usePd   = mode == "Yapısal Havuz (Gövde+Fitil+PDH/L)"
+        if useBody
+            float rB24 = not na(b24) ? ((dirVal == 1 ? (b24 - entPx) : (entPx - b24)) / riskD) : na
+            if not na(rB24) and rB24 >= minRr and (na(bestRr) or rB24 < bestRr)
+                bestRr  := rB24
+                bestSrc := "Gövde 24b"
+            float rB48 = not na(b48) ? ((dirVal == 1 ? (b48 - entPx) : (entPx - b48)) / riskD) : na
+            if not na(rB48) and rB48 >= minRr and (na(bestRr) or rB48 < bestRr)
+                bestRr  := rB48
+                bestSrc := "Gövde 48b"
+        if useWick
+            float rW24 = not na(w24) ? ((dirVal == 1 ? (w24 - entPx) : (entPx - w24)) / riskD) : na
+            if not na(rW24) and rW24 >= minRr and (na(bestRr) or rW24 < bestRr)
+                bestRr  := rW24
+                bestSrc := "Fitil 24b"
+            float rW48 = not na(w48) ? ((dirVal == 1 ? (w48 - entPx) : (entPx - w48)) / riskD) : na
+            if not na(rW48) and rW48 >= minRr and (na(bestRr) or rW48 < bestRr)
+                bestRr  := rW48
+                bestSrc := "Fitil 48b"
+        if usePd and not na(pdLvl)
+            float rPd = (dirVal == 1 ? (pdLvl - entPx) : (entPx - pdLvl)) / riskD
+            if rPd >= minRr and (na(bestRr) or rPd < bestRr)
+                bestRr  := rPd
+                bestSrc := dirVal == 1 ? "PDH" : "PDL"
+    float effRr = not na(bestRr) ? math.min(bestRr, maxRr) : defRr
+    string tag  = not na(bestRr) ? ("YAPISAL · " + bestSrc) : "PROP TP"
+    [entPx + dirVal * riskD * effRr, effRr, tag]
+
+has_ob_behind_sl(int dirVal, float slPx, float riskD, float maxR, array<int> dirs, array<float> tops, array<float> bots) =>
+    bool hit = false
+    int sz = array.size(dirs)
+    if riskD > 0 and sz > 0
+        for idx = 0 to sz - 1
+            int dZ = array.get(dirs, idx)
+            if dirVal == -1 and dZ == -1
+                float zT = array.get(tops, idx)
+                if not na(zT) and zT > slPx and ((zT - slPx) / riskD) <= maxR
+                    hit := true
+                    break
+            else if dirVal == 1 and dZ == 1
+                float zB = array.get(bots, idx)
+                if not na(zB) and zB < slPx and ((slPx - zB) / riskD) <= maxR
+                    hit := true
+                    break
+    hit
+
+plan_lvl(int b1, int b2, float px, color col, int lw, bool dashed, string ltxt, color tcol, array<line> ls, array<label> lbs) =>
+    array.push(ls, line.new(b1, px, b2, px, color = col, width = lw, style = dashed ? line.style_dashed : line.style_solid))
+    array.push(lbs, label.new(b2, px, ltxt, style = label.style_label_left, color = color.new(col, 15), textcolor = tcol, size = size.tiny))
+
+plan_setRight(int rightB, array<box> bs, array<line> ls, array<label> lbs) =>
+    for b in bs
+        box.set_right(b, rightB)
+    for l in ls
+        line.set_x2(l, rightB)
+    for lb in lbs
+        label.set_x(lb, rightB)
+
+var int    plan_dir       = 0
+var int    plan_tier      = 0
+var bool   plan_active    = false
+var bool   plan_filled    = false
+var bool   plan_beHit     = false
+var bool   plan_lockHit   = false
+var bool   plan_adaptHit  = false
+var int    plan_beClsCnt  = 0
+var box    plan_swgBox    = na
+var line   plan_tp2Line   = na
+var label  plan_tp2Lbl    = na
+var bool   plan_isLim     = false
+var int    plan_startBar  = -999
+var int    plan_score     = 0
+var bool   plan_hadOb     = false
+var bool   plan_hadFvg    = false
+var bool   plan_hadHtf    = false
+var bool   plan_hadInd    = false
+var string plan_tierLbl   = "BEKLİYOR"
+var string plan_okList    = "Henüz işlem tetiklenmedi"
+var string plan_missList  = "Bekleniyor"
+var string plan_entryKind = "BEKLE"
+var string plan_status    = "IDLE"
+var color  plan_stCol     = HUD_MUTED
+var int    plan_fillTime  = na
+var string plan_riskTxt   = "BEKLE"
+var color  plan_riskCol   = HUD_MUTED
+var string plan_beNote    = "Normal: Tut · HighVol/EOD: +1.5R BE"
+var float  plan_trailSl   = na
+var float  plan_segLo     = na
+var float  plan_segHi     = na
+var float  plan_hiSince   = na
+var float  plan_loSince   = na
+var int    tcont_lastBar  = -999
+var int    tpCdBullUntil  = -999
+var int    tpCdBearUntil  = -999
+var array<float> pLvls      = array.new<float>(7, na) // [0]=entry, [1]=sl, [2]=be, [3]=tp1, [4]=tp2, [5]=slPct, [6]=tp2R
+var array<box>   plan_boxes = array.new<box>()
+var array<line>  plan_lines = array.new<line>()
+var array<label> plan_lbls  = array.new<label>()
+
+bool alertT1Long  = false
+bool alertT1Short = false
+bool alertT2      = false
+bool alertT3      = false
+bool alertT4      = false
+bool alertT5      = false
+bool alertT6      = false
+bool alertT7      = false
+bool alertFrM2a   = false
+
+if not plan_enable and (plan_active or array.size(plan_boxes) > 0)
+    plan_active   := false
+    plan_lockHit  := false
+    plan_adaptHit := false
+    plan_beClsCnt := 0
+    plan_trailSl  := na
+    plan_swgBox   := na
+    plan_tp2Line  := na
+    plan_tp2Lbl   := na
+    plan_status   := "IDLE"
+    plan_stCol  := HUD_MUTED
+    for b in plan_boxes
+        box.delete(b)
+    for l in plan_lines
+        line.delete(l)
+    for lb in plan_lbls
+        label.delete(lb)
+    array.clear(plan_boxes)
+    array.clear(plan_lines)
+    array.clear(plan_lbls)
+
+if inCalcWin and barstate.isconfirmed
+    if plan_enable and plan_active and bar_index > plan_startBar
+        bool  freezeNow = false
+        float pEnt = array.get(pLvls, 0)
+        float pSl  = array.get(pLvls, 1)
+        float pTp1 = array.get(pLvls, 3)
+        if not plan_filled
+            bool touchedE = (plan_dir == 1 and low <= pEnt and high >= pEnt) or (plan_dir == -1 and high >= pEnt and low <= pEnt)
+            bool hitSlPre = (plan_dir == 1 and low <= pSl) or (plan_dir == -1 and high >= pSl)
+            bool hitTpPre = (plan_dir == 1 and high >= pTp1) or (plan_dir == -1 and low <= pTp1)
+            if touchedE
+                plan_filled   := true
+                plan_fillTime := time
+                plan_trailSl  := pSl
+                plan_segLo    := low
+                plan_segHi    := high
+                plan_hiSince  := high
+                plan_loSince  := low
+                plan_status   := "IN TRADE"
+                plan_stCol  := plan_tier == 1 ? (plan_dir == 1 ? #00bcd4 : #ab47bc) : plan_tier == 2 ? #089981 : plan_tier == 3 ? #ff9800 : plan_tier == 4 ? #fdd835 : plan_tier == 5 ? #e91e63 : plan_tier == 6 ? #26a69a : #4dd0e1
+                if hitSlPre
+                    plan_status := "SL HIT"
+                    plan_stCol  := #f23645
+                    freezeNow   := true
+            else if hitSlPre
+                plan_status := "INVALID"
+                plan_stCol  := #ff9800
+                freezeNow   := true
+            else if hitTpPre
+                plan_status := "MISSED"
+                plan_stCol  := HUD_MUTED
+                freezeNow   := true
+            else if plan_isLim and (bar_index - plan_startBar) >= plan_lim_bars
+                plan_status := "EXPIRED"
+                plan_stCol  := HUD_MUTED
+                freezeNow   := true
+        else
+            float pBe   = array.get(pLvls, 2)
+            float pTp2  = array.get(pLvls, 4)
+            float p2R   = array.get(pLvls, 6)
+            bool  isTcontTrail = plan_tier == 7 and tcont_trail_mode != "Yapısal Havuz / 2R (X1)"
+            float effSl = (isTcontTrail and not na(plan_trailSl)) ? plan_trailSl : (plan_use_be and plan_lockHit) ? pBe : (plan_use_be and plan_beHit) ? pEnt : pSl
+            bool  t6TimeStop = plan_tier == 6 and t6_max_hold_bars > 0 and (bar_index - plan_startBar) >= t6_max_hold_bars
+            if (plan_dir == 1 and low <= effSl) or (plan_dir == -1 and high >= effSl)
+                bool closedInProfit = (plan_use_be and plan_lockHit) or (isTcontTrail and plan_dir * (effSl - pEnt) > 0)
+                plan_status := closedInProfit ? ("TRAIL/LOCK ✓") : (plan_use_be and plan_beHit) ? "BE EXIT (0R)" : "SL HIT"
+                plan_stCol  := closedInProfit ? #00e676 : (plan_use_be and plan_beHit) ? #ff9800 : #f23645
+                if closedInProfit and use_post_tp_cd and plan_tier != 6
+                    if plan_dir == 1
+                        tpCdBullUntil := bar_index + post_tp_cd_bars
+                    else
+                        tpCdBearUntil := bar_index + post_tp_cd_bars
+                freezeNow   := true
+            else
+                if use_adapt_b_tp and not plan_adaptHit and not isTcontTrail and plan_tier != 6 and plan_tier != 7 and not na(pEnt) and not na(pSl) and plan_dir * (pBe - pEnt) > 0
+                    bool hit15RNow  = (plan_dir == 1 and high >= pBe) or (plan_dir == -1 and low <= pBe)
+                    bool adaptAdrOk = na(d1Adr14) or d1Adr14 <= 0 or na(dayHi) or na(dayLo) or (dayHi - dayLo) < 0.75 * d1Adr14
+                    if hit15RNow and ker10 >= 0.35 and vol_ratio >= 1.0 and adaptAdrOk
+                        plan_adaptHit := true
+                        plan_lockHit  := true
+                        float expTp2  = pEnt + plan_dir * math.abs(pEnt - pSl) * adapt_tp_rr
+                        pTp2          := expTp2
+                        array.set(pLvls, 4, expTp2)
+                        plan_status   := "ADAPT " + str.tostring(adapt_tp_rr, "#.#") + "R 🔒+" + str.tostring(plan_be_rr, "#.#") + "R"
+                        plan_stCol    := #00e676
+                        if not na(plan_swgBox)
+                            box.set_top(plan_swgBox, math.max(pTp1, expTp2))
+                            box.set_bottom(plan_swgBox, math.min(pTp1, expTp2))
+                            box.set_text(plan_swgBox, "ADAPT " + str.tostring(adapt_tp_rr, "#.#") + "R ★")
+                        if not na(plan_tp2Line)
+                            line.set_y1(plan_tp2Line, expTp2)
+                            line.set_y2(plan_tp2Line, expTp2)
+                        if not na(plan_tp2Lbl)
+                            label.set_y(plan_tp2Lbl, expTp2)
+                            label.set_text(plan_tp2Lbl, str.tostring(adapt_tp_rr, "#.#") + "R ★ (ADAPT)")
+                if not isTcontTrail and ((plan_dir == 1 and high >= pTp2) or (plan_dir == -1 and low <= pTp2))
+                    float hitR = plan_tier == 6 ? t6_tp_rr : plan_adaptHit ? adapt_tp_rr : plan_tp2_rr
+                    plan_status := str.tostring(hitR, "#.#") + "R HIT ★"
+                    plan_stCol  := plan_tier == 1 ? (plan_dir == 1 ? #00e5ff : #e040fb) : plan_tier == 2 ? #00e676 : plan_tier == 3 ? #ffb74d : plan_tier == 4 ? #fff176 : plan_tier == 5 ? #ff4081 : plan_tier == 6 ? #00bfa5 : #80deea
+                    if use_post_tp_cd and plan_tier != 6
+                        if plan_dir == 1
+                            tpCdBullUntil := bar_index + post_tp_cd_bars
+                        else
+                            tpCdBearUntil := bar_index + post_tp_cd_bars
+                    freezeNow   := true
+                else if t6TimeStop
+                    plan_status := "T6 SÜRE DOLDU"
+                    plan_stCol  := #ff9800
+                    freezeNow   := true
+                else
+                    bool clsInBe   = (plan_dir == 1 and close >= pBe) or (plan_dir == -1 and close <= pBe)
+                    if clsInBe
+                        plan_beClsCnt += 1
+                    bool hit2RNow  = not na(p2R) and ((plan_dir == 1 and high >= p2R) or (plan_dir == -1 and low <= p2R))
+                    bool hitTp1Now = (plan_dir == 1 and high >= pTp1) or (plan_dir == -1 and low <= pTp1)
+                    if isTcontTrail
+                        plan_segLo   := na(plan_segLo) ? low : math.min(plan_segLo, low)
+                        plan_segHi   := na(plan_segHi) ? high : math.max(plan_segHi, high)
+                        plan_hiSince := na(plan_hiSince) ? high : math.max(plan_hiSince, high)
+                        plan_loSince := na(plan_loSince) ? low : math.min(plan_loSince, low)
+                        if not plan_lockHit and (hit2RNow or hitTp1Now)
+                            plan_lockHit := true
+                            plan_trailSl := plan_dir == 1 ? math.max(nz(plan_trailSl, pSl), pBe) : math.min(nz(plan_trailSl, pSl), pBe)
+                            plan_status  := "2R ✓ · TRAIL +1.5R"
+                            plan_stCol   := #00e676
+                            if use_post_tp_cd
+                                if plan_dir == 1
+                                    tpCdBullUntil := bar_index + post_tp_cd_bars
+                                else
+                                    tpCdBearUntil := bar_index + post_tp_cd_bars
+                        if tcont_trail_mode == "Yapısal LH/HL Trail (X2 · En İyi)" and plan_lockHit
+                            if plan_dir == 1 and close > chk_mssHi
+                                float candTrL = plan_segLo - 0.15 * safeAtr
+                                if candTrL > nz(plan_trailSl, pSl) and candTrL < close
+                                    plan_trailSl := candTrL
+                                    plan_status  := "T_CONT BOS TRAIL ✓"
+                                    plan_stCol   := #00e676
+                                plan_segLo := low
+                            else if plan_dir == -1 and close < chk_mssLo
+                                float candTrS = plan_segHi + 0.15 * safeAtr
+                                if candTrS < nz(plan_trailSl, pSl) and candTrS > close
+                                    plan_trailSl := candTrS
+                                    plan_status  := "T_CONT BOS TRAIL ✓"
+                                    plan_stCol   := #00e676
+                                plan_segHi := high
+                        else if tcont_trail_mode == "Chandelier 2.5x ATR (X3)"
+                            float candCh = plan_dir == 1 ? (plan_hiSince - 2.5 * safeAtr) : (plan_loSince + 2.5 * safeAtr)
+                            if plan_dir == 1 and candCh > nz(plan_trailSl, pSl) and candCh < close
+                                plan_trailSl := candCh
+                            else if plan_dir == -1 and candCh < nz(plan_trailSl, pSl) and candCh > close
+                                plan_trailSl := candCh
+                        if not na(plan_trailSl) and plan_dir * (plan_trailSl - pEnt) > 0 and array.size(plan_lines) >= 3 and array.size(plan_lbls) >= 3
+                            line.set_y1(array.get(plan_lines, 2), plan_trailSl)
+                            line.set_y2(array.get(plan_lines, 2), plan_trailSl)
+                            label.set_y(array.get(plan_lbls, 2), plan_trailSl)
+                    else
+                        if plan_use_be and not plan_lockHit
+                            if plan_lock_mode == "1.5R Kâr Kilidi (2+ Gövde Kapanışı)" and plan_beClsCnt >= plan_lock_bars
+                                plan_lockHit := true
+                                plan_status  := "SL→+" + str.tostring(plan_be_rr, "#.#") + "R KİLİTLİ (" + str.tostring(plan_beClsCnt) + " Mum)"
+                                plan_stCol   := #00e676
+                            else if plan_lock_mode == "2R Temasında +1.5R Kilit (V9.9 En İyi)" and hit2RNow
+                                plan_lockHit := true
+                                plan_status  := "2R ✓ · SL→+" + str.tostring(plan_be_rr, "#.#") + "R KİLİTLİ"
+                                plan_stCol   := #00e676
+                            else if plan_lock_mode == "Klasik Giriş BE (0R)" and not plan_beHit and ((plan_dir == 1 and high >= pBe) or (plan_dir == -1 and low <= pBe))
+                                plan_beHit   := true
+                                plan_status  := "BE ARMED (0R)"
+                                plan_stCol   := #2962ff
+                        if not plan_lockHit and hitTp1Now and not plan_adaptHit
+                            if plan_lock_mode == "Klasik Giriş BE (0R)"
+                                plan_beHit := true
+                            if use_post_tp_cd and plan_tier != 6
+                                if plan_dir == 1
+                                    tpCdBullUntil := bar_index + post_tp_cd_bars
+                                else
+                                    tpCdBearUntil := bar_index + post_tp_cd_bars
+                            plan_status := "TP1 HIT · SWING"
+                            plan_stCol  := plan_tier == 1 ? (plan_dir == 1 ? #00e5ff : #e040fb) : plan_tier == 2 ? #00e676 : plan_tier == 3 ? #ffb74d : plan_tier == 4 ? #fff176 : plan_tier == 5 ? #ff4081 : #00bfa5
+        if freezeNow
+            plan_active := false
+            plan_setRight(bar_index, plan_boxes, plan_lines, plan_lbls)
+
+    int   candDir   = 0
+    int   candTier  = 0
+    float candEnt   = na
+    float candSl    = na
+    float candRisk  = na
+    float candSlPct = na
+    bool   candHasFg   = false
+    bool   candIndOk   = false
+    bool   candIsLim   = false
+    string candEntKind = "Close"
+
+    bool noOvOk   = not use_no_overlap or not plan_active
+    bool t3AllowB = not t3ChopBlocked and (not t3_strong_swp or chk_bullStrongSwp)
+    bool t3AllowS = not t3ChopBlocked and (not t3_strong_swp or chk_bearStrongSwp)
+
+    if noOvOk and not oppBearClx and bullC3 and bullC5 and chk_bullSwpBar != chk_lastBullAlert
+        [rE, fS, rD, sP, hFP, iOk, pdOk, pd50, eKnd] = eval_trade_geom(1, bullC6, array.get(chkLvls, 1), array.get(chkLvls, 2), array.get(chkLvls, 0), plan_tightLo, plan_tightHi, pdh, pdl, dayHi, dayLo, safeAtr, chk_bullPdhlSwp)
+        if sP <= plan_max_sl_pct
+            int tr = resolve_tier(bullC1, chk_htfBias == 0, sessOk, hFP, iOk, bullObConfl, pdOk, pd50, bar_index - chk_bullShiftBar, t3AllowB)
+            if tr > 0
+                candDir     := 1
+                candTier    := tr
+                candEnt     := rE
+                candSl      := fS
+                candRisk    := rD
+                candSlPct   := sP
+                candHasFg   := hFP
+                candIndOk   := iOk
+                candIsLim   := (not hFP) and t3_smart_limit
+                candEntKind := eKnd
+
+    if noOvOk and candTier == 0 and not oppBullClx and bearC3 and bearC5 and chk_bearSwpBar != chk_lastBearAlert
+        [rES, fSS, rDS, sPS, hFPS, iOkS, pdOkS, pd50S, eKndS] = eval_trade_geom(-1, bearC6, array.get(chkLvls, 4), array.get(chkLvls, 5), array.get(chkLvls, 3), plan_tightLo, plan_tightHi, pdh, pdl, dayHi, dayLo, safeAtr, chk_bearPdhlSwp)
+        if sPS <= plan_max_sl_pct
+            int trS = resolve_tier(bearC1, chk_htfBias == 0, sessOk, hFPS, iOkS, bearObConfl, pdOkS, pd50S, bar_index - chk_bearShiftBar, t3AllowS)
+            if trS > 0
+                candDir     := -1
+                candTier    := trS
+                candEnt     := rES
+                candSl      := fSS
+                candRisk    := rDS
+                candSlPct   := sPS
+                candHasFg   := hFPS
+                candIndOk   := iOkS
+                candIsLim   := (not hFPS) and t3_smart_limit
+                candEntKind := eKndS
+
+    float t5Rng     = math.max(high - low, syminfo.mintick)
+    bool  t5BullQ60 = not mss_close_qual_on or ((close - low) / t5Rng) >= mss_min_close_q
+    bool  t5BearQ60 = not mss_close_qual_on or ((high - close) / t5Rng) >= mss_min_close_q
+    bool  t5BearFvg = bar_index >= 3 and (low[2] - high) >= safeAtr * 0.30
+    bool  t5BullFvg = bar_index >= 3 and (low - high[2]) >= safeAtr * 0.30
+    bool  t5BearMss = close < open and (open - close) >= safeAtr * 0.35 and close < chk_mssLo and t5BearQ60
+    bool  t5BullMss = close > open and (close - open) >= safeAtr * 0.35 and close > chk_mssHi and t5BullQ60
+    bool  t5IsLim   = t5_entry_mode == "FVG 50% (V11)" or t5_entry_mode == "FVG Edge"
+
+    if noOvOk and inCalcWin and barstate.isconfirmed and candTier == 0 and show_t5 and t5SessOk and t5_pdhSwp and not t5_firedS and not bearC1 and t5BearMss and t5BearFvg
+        float t5E     = t5_entry_mode == "FVG 50% (V11)" ? math.max((low[2] + high) * 0.5, close) : t5IsLim ? math.max(high, close) : close
+        float t5RawSl = plan_tightHi + safeAtr * plan_sl_atr_buf
+        float t5BaseD = math.max(t5RawSl - t5E, math.max(safeAtr * plan_min_sl_atr, t5E * (plan_min_sl_pct * 0.01)))
+        float t5BaseP = t5E > 0 ? (t5BaseD / t5E) * 100.0 : 999.0
+        if t5BaseP <= plan_max_sl_pct
+            float t5D   = t5BaseD * t5_sl_mult
+            float t5S   = t5E + t5D
+            float t5P   = (t5D / t5E) * 100.0
+            candDir     := -1
+            candTier    := 5
+            candEnt     := t5E
+            candSl      := t5S
+            candRisk    := t5D
+            candSlPct   := t5P
+            candHasFg   := true
+            candIndOk   := true
+            candIsLim   := t5IsLim
+            candEntKind := t5_sl_mult < 0.99 ? (t5_entry_mode + " · %" + str.tostring(math.round(t5_sl_mult * 100)) + " SL") : t5_entry_mode
+
+    if noOvOk and inCalcWin and barstate.isconfirmed and candTier == 0 and show_t5 and t5SessOk and t5_pdlSwp and not t5_firedL and not bullC1 and t5BullMss and t5BullFvg
+        float t5EB     = t5_entry_mode == "FVG 50% (V11)" ? math.min((low + high[2]) * 0.5, close) : t5IsLim ? math.min(low, close) : close
+        float t5RawSlB = plan_tightLo - safeAtr * plan_sl_atr_buf
+        float t5BaseDB = math.max(t5EB - t5RawSlB, math.max(safeAtr * plan_min_sl_atr, t5EB * (plan_min_sl_pct * 0.01)))
+        float t5BasePB = t5EB > 0 ? (t5BaseDB / t5EB) * 100.0 : 999.0
+        if t5BasePB <= plan_max_sl_pct
+            float t5DB  = t5BaseDB * t5_sl_mult
+            float t5SB  = t5EB - t5DB
+            float t5PB  = (t5DB / t5EB) * 100.0
+            candDir     := 1
+            candTier    := 5
+            candEnt     := t5EB
+            candSl      := t5SB
+            candRisk    := t5DB
+            candSlPct   := t5PB
+            candHasFg   := true
+            candIndOk   := true
+            candIsLim   := t5IsLim
+            candEntKind := t5_sl_mult < 0.99 ? (t5_entry_mode + " · %" + str.tostring(math.round(t5_sl_mult * 100)) + " SL") : t5_entry_mode
+
+    bool t6BiasOkB   = t6_bias_mode == "Serbest (Eski)" or chk_htfBias == 1 or of_sessBias == 1
+    bool t6BiasOkS   = t6_bias_mode == "Serbest (Eski)" or chk_htfBias == -1 or of_sessBias == -1
+    bool t6BullReady = (bar_index - t6_bullSwpBar) <= 8 and t6_bullShiftB >= t6_bullSwpBar and t6_bullFvgBar >= t6_bullSwpBar and not na(t6_bullFvgTop) and t6_bullSwpBar != t6_lastBullSwp
+    bool t6BearReady = (bar_index - t6_bearSwpBar) <= 8 and t6_bearShiftB >= t6_bearSwpBar and t6_bearFvgBar >= t6_bearSwpBar and not na(t6_bearFvgBot) and t6_bearSwpBar != t6_lastBearSwp
+    if noOvOk and inCalcWin and barstate.isconfirmed and candTier == 0 and show_t6 and t6SessOk and t6BiasOkB and t6BullReady
+        float t6E = math.min(t6_bullFvgTop, close)
+        float t6S = t6_bullSwpLo - safeAtr * t6_sl_atr
+        float t6D = t6E - t6S
+        float t6P = t6E > 0 ? (t6D / t6E) * 100.0 : 999.0
+        if t6D >= safeAtr * 0.30 and t6P <= 1.20
+            candDir     := 1
+            candTier    := 6
+            candEnt     := t6E
+            candSl      := t6S
+            candRisk    := t6D
+            candSlPct   := t6P
+            candHasFg   := true
+            candIndOk   := true
+            candIsLim   := true
+            candEntKind := "FVG Edge · " + str.tostring(t6_tp_rr, "#.##") + "R"
+    if noOvOk and inCalcWin and barstate.isconfirmed and candTier == 0 and show_t6 and t6SessOk and t6BiasOkS and t6BearReady
+        float t6ES = math.max(t6_bearFvgBot, close)
+        float t6SS = t6_bearSwpHi + safeAtr * t6_sl_atr
+        float t6DS = t6SS - t6ES
+        float t6PS = t6ES > 0 ? (t6DS / t6ES) * 100.0 : 999.0
+        if t6DS >= safeAtr * 0.30 and t6PS <= 1.20
+            candDir     := -1
+            candTier    := 6
+            candEnt     := t6ES
+            candSl      := t6SS
+            candRisk    := t6DS
+            candSlPct   := t6PS
+            candHasFg   := true
+            candIndOk   := true
+            candIsLim   := true
+            candEntKind := "FVG Edge · " + str.tostring(t6_tp_rr, "#.##") + "R"
+
+    if candTier > 0 and shockBlocked
+        candTier := 0
+
+    float tcRng        = math.max(high - low, syminfo.mintick)
+    bool  tcBullQ60    = not mss_close_qual_on or ((close - low) / tcRng) >= mss_min_close_q
+    bool  tcBearQ60    = not mss_close_qual_on or ((high - close) / tcRng) >= mss_min_close_q
+    bool  tcHtfStrong  = not na(htfAtr14) and htfAtr14 > 0 and math.abs(htfE20 - htfE50) >= 0.25 * htfAtr14
+    bool  tcAdrOk      = not na(d1Adr14) and d1Adr14 > 0 and not na(dayHi) and not na(dayLo) and (dayHi - dayLo) < 0.75 * d1Adr14
+    bool  tcGate       = inCalcWin and barstate.isconfirmed and candTier == 0 and show_tcont and c2_sess and ker10 >= tcont_ker_min and tcHtfStrong and tcAdrOk and (bar_index - tcont_lastBar) >= 4 and not plan_active
+    bool  tcBullReg    = tcGate and htfC > htfE20 and htfE20 > htfE50 and htfSlope > 0 and close > m15Ema20 and close > mr_ema50
+    bool  tcBearReg    = tcGate and htfC < htfE20 and htfE20 < htfE50 and htfSlope < 0 and close < m15Ema20 and close < mr_ema50
+    if tcBullReg and tcont_bearPb >= 1 and close > open and (close - open) >= safeAtr * 0.40 and low < tcont_idmLo and close > tcont_idmLo and tcBullQ60
+        float tcE    = close
+        float tcRawS = math.min(low, tcont_sl6Lo) - safeAtr * plan_sl_atr_buf
+        float tcD    = math.max(tcE - tcRawS, math.max(safeAtr * plan_min_sl_atr, tcE * (plan_min_sl_pct * 0.01)))
+        float tcP    = tcE > 0 ? (tcD / tcE) * 100.0 : 999.0
+        if tcP <= plan_max_sl_pct
+            candDir     := 1
+            candTier    := 7
+            candEnt     := tcE
+            candSl      := tcE - tcD
+            candRisk    := tcD
+            candSlPct   := tcP
+            candHasFg   := false
+            candIndOk   := true
+            candIsLim   := false
+            candEntKind := "IDM Sweep Close"
+    if candTier == 0 and tcBearReg and tcont_bullPb >= 1 and close < open and (open - close) >= safeAtr * 0.40 and high > tcont_idmHi and close < tcont_idmHi and tcBearQ60
+        float tcES    = close
+        float tcRawSS = math.max(high, tcont_sl6Hi) + safeAtr * plan_sl_atr_buf
+        float tcDS    = math.max(tcRawSS - tcES, math.max(safeAtr * plan_min_sl_atr, tcES * (plan_min_sl_pct * 0.01)))
+        float tcPS    = tcES > 0 ? (tcDS / tcES) * 100.0 : 999.0
+        if tcPS <= plan_max_sl_pct
+            candDir     := -1
+            candTier    := 7
+            candEnt     := tcES
+            candSl      := tcES + tcDS
+            candRisk    := tcDS
+            candSlPct   := tcPS
+            candHasFg   := false
+            candIndOk   := true
+            candIsLim   := false
+            candEntKind := "IDM Sweep Close"
+
+    if inCalcWin and barstate.isconfirmed and candTier == 0 and show_frontrun_m2a and not shockBlocked and sessOk and (bar_index - fr_bullCtxBar) >= 0 and (bar_index - fr_bullCtxBar) <= 8 and fr_bullCtxBar != fr_lastBullCtx and bullC1 and not oppBearClx and not plan_active
+        bool frBullImp = bar_index >= 3 and close > open and (close - open) >= safeAtr * 0.55 and close > chk_mssHi and tcBullQ60 and (low - high[2]) >= safeAtr * 0.35
+        if frBullImp
+            float frE    = math.min(low, close)
+            float frRawS = plan_tightLo - safeAtr * plan_sl_atr_buf
+            float frD    = math.max(frE - frRawS, math.max(safeAtr * plan_min_sl_atr, frE * (plan_min_sl_pct * 0.01)))
+            float frSl   = frE - frD
+            float frP    = frE > 0 ? (frD / frE) * 100.0 : 999.0
+            bool  frInd  = na(pdl) or (not na(dayLo) and dayLo <= pdl) or frSl <= pdl or ((frSl - pdl) / frD) > ind_guard_r
+            if frP <= plan_max_sl_pct and frSl < close and frInd
+                candDir     := 1
+                candTier    := 8
+                candEnt     := frE
+                candSl      := frSl
+                candRisk    := frD
+                candSlPct   := frP
+                candHasFg   := true
+                candIndOk   := true
+                candIsLim   := true
+                candEntKind := "FVG Edge (FR 0.35)"
+
+    if inCalcWin and barstate.isconfirmed and candTier == 0 and show_frontrun_m2a and not shockBlocked and sessOk and (bar_index - fr_bearCtxBar) >= 0 and (bar_index - fr_bearCtxBar) <= 8 and fr_bearCtxBar != fr_lastBearCtx and bearC1 and not oppBullClx and not plan_active
+        bool frBearImp = bar_index >= 3 and close < open and (open - close) >= safeAtr * 0.55 and close < chk_mssLo and tcBearQ60 and (low[2] - high) >= safeAtr * 0.35
+        if frBearImp
+            float frES    = math.max(high, close)
+            float frRawSS = plan_tightHi + safeAtr * plan_sl_atr_buf
+            float frDS    = math.max(frRawSS - frES, math.max(safeAtr * plan_min_sl_atr, frES * (plan_min_sl_pct * 0.01)))
+            float frSlS   = frES + frDS
+            float frPS    = frES > 0 ? (frDS / frES) * 100.0 : 999.0
+            bool  frIndS  = na(pdh) or (not na(dayHi) and dayHi >= pdh) or frSlS >= pdh or ((pdh - frSlS) / frDS) > ind_guard_r
+            if frPS <= plan_max_sl_pct and frSlS > close and frIndS
+                candDir     := -1
+                candTier    := 8
+                candEnt     := frES
+                candSl      := frSlS
+                candRisk    := frDS
+                candSlPct   := frPS
+                candHasFg   := true
+                candIndOk   := true
+                candIsLim   := true
+                candEntKind := "FVG Edge (FR 0.35)"
+
+    bool pdhlConflictHit = use_pdhl_bias_flt and candTier > 0 and candTier != 5 and candTier != 6 and of_sessBias != 0 and of_sessBias != candDir
+    if pdhlConflictHit
+        candTier := 0
+
+    bool postTpCdHit = use_post_tp_cd and candTier > 0 and ((candDir == 1 and bar_index <= tpCdBullUntil) or (candDir == -1 and bar_index <= tpCdBearUntil))
+    if postTpCdHit
+        candTier := 0
+
+    bool hasObMagnet  = false
+    bool hasOppPdDraw = false
+    if candTier > 0 and candTier != 7 and ob_magnet_mode != "Kapalı"
+        hasObMagnet := ds_enable and has_ob_behind_sl(candDir, candSl, candRisk, ob_magnet_r, dsDirs, dsTops, dsBots)
+        int oppPdhlWin = timeframe.in_seconds() <= 900 ? 64 : 32
+        if candDir == -1
+            hasOppPdDraw := (bar_index - lastPdlSwpBar) <= oppPdhlWin and not na(pdh) and not na(dayHi) and dayHi < pdh
+        else if candDir == 1
+            hasOppPdDraw := (bar_index - lastPdhSwpBar) <= oppPdhlWin and not na(pdl) and not na(dayLo) and dayLo > pdl
+        bool blockByMag = (ob_magnet_mode == "SL Arkası Taze OB Blokla (M30 Prop)" and hasObMagnet) or (ob_magnet_mode == "Tümü Blokla (OB + Ters PDH/L)" and (hasObMagnet or hasOppPdDraw))
+        if blockByMag
+            candTier := 0
+
+    if candTier > 0
+        if candTier == 5
+            if candDir == 1
+                t5_firedL := true
+            else
+                t5_firedS := true
+        else if candTier == 6
+            if candDir == 1
+                t6_lastBullSwp := t6_bullSwpBar
+            else
+                t6_lastBearSwp := t6_bearSwpBar
+        else if candTier == 7
+            tcont_lastBar := bar_index
+        else if candTier == 8
+            if candDir == 1
+                fr_lastBullCtx := fr_bullCtxBar
+            else
+                fr_lastBearCtx := fr_bearCtxBar
+        else
+            if candDir == 1
+                chk_lastBullAlert := chk_bullSwpBar
+            else
+                chk_lastBearAlert := chk_bearSwpBar
+
+        alertT1Long  := candTier == 1 and candDir == 1
+        alertT1Short := candTier == 1 and candDir == -1
+        alertT2      := candTier == 2
+        alertT3      := candTier == 3
+        alertT4      := candTier == 4
+        alertT5      := candTier == 5
+        alertT6      := candTier == 6
+        alertT7      := candTier == 7
+        alertFrM2a   := candTier == 8
+
+        bool   hadHtf      = candDir == 1 ? bullC1 : bearC1
+        bool   hadOb       = candDir == 1 ? bullObConfl : bearObConfl
+        int    trigScore   = candTier == 7 ? maxSc : (candDir == 1 ? bullScore : bearScore)
+        [okS, missS, tLblS, badgeS] = build_tier_snap(candTier, candDir, hadHtf, chk_htfBias, c2_sess, candHasFg, candIndOk, hadOb, candEntKind)
+        [stTpVal, stTpRr, stTpTag] = resolve_struct_tp(candDir, candEnt, candRisk, candDir == 1 ? swWickH24 : swWickL24, candDir == 1 ? swWickH48 : swWickL48, candDir == 1 ? swBodyH24 : swBodyL24, candDir == 1 ? swBodyH48 : swBodyL48, candDir == 1 ? pdh : pdl, plan_tp_mode, plan_struct_min_rr, plan_tp1_rr, plan_tp2_rr)
+        bool   useT7Trail  = candTier == 7 and tcont_trail_mode != "Yapısal Havuz / 2R (X1)"
+        float  tp1RrUsed   = candTier == 6 ? t6_tp_rr : useT7Trail ? plan_tp1_rr : stTpRr
+        string tp1Tag      = candTier == 6 ? "T6 SCALP" : useT7Trail ? "2R LOCK (+1.5R)" : stTpTag
+        float  tp1Val      = candTier == 6 ? (candDir == 1 ? (candEnt + candRisk * t6_tp_rr) : (candEnt - candRisk * t6_tp_rr)) : useT7Trail ? (candDir == 1 ? (candEnt + candRisk * plan_tp1_rr) : (candEnt - candRisk * plan_tp1_rr)) : stTpVal
+        float  tp2RrEff    = candTier == 6 ? t6_tp_rr : math.max(plan_tp2_rr, tp1RrUsed)
+        float  tp2RVal     = candDir == 1 ? (candEnt + candRisk * plan_tp1_rr) : (candEnt - candRisk * plan_tp1_rr)
+        bool   showSep2R    = candTier != 6 and not useT7Trail and math.abs(tp1RrUsed - plan_tp1_rr) >= 0.15
+        bool   showSwingBox = (tp2RrEff - tp1RrUsed) >= 0.25
+        bool   showBeLvl    = useT7Trail or (plan_use_be and not (candTier == 6 and t6_tp_rr <= plan_be_rr))
+        float  tp2Val      = candDir == 1 ? (candEnt + candRisk * tp2RrEff) : (candEnt - candRisk * tp2RrEff)
+        float  beVal       = candDir == 1 ? (candEnt + candRisk * plan_be_rr)  : (candEnt - candRisk * plan_be_rr)
+        bool   isStretched = (candDir == 1 and mr_z50 > 1.5) or (candDir == -1 and mr_z50 < -1.5)
+        bool   isDeadVol   = vol_ratio < 0.80
+        bool   isPanicVol  = vol_ratio > 1.60
+        bool   isHighVol   = vol_ratio > 1.30
+        bool   isMagWarn   = ob_magnet_mode == "Uyarı + Yarı Risk (Önerilen · V9.10)" and (hasObMagnet or hasOppPdDraw)
+        string magRsn      = not isMagWarn ? "" : candDir == -1 ? ((hasObMagnet and hasOppPdDraw) ? "⚠ ÜST SUPPLY+PDH" : hasObMagnet ? "⚠ ÜST SUPPLY OB" : "⚠ PDL→PDH ÇEKİM") : ((hasObMagnet and hasOppPdDraw) ? "⚠ ALT DEMAND+PDL" : hasObMagnet ? "⚠ ALT DEMAND OB" : "⚠ PDH→PDL ÇEKİM")
+        string badgeEff    = isMagWarn ? (badgeS + " · " + magRsn) : badgeS
+        bool   useHalfRisk = isStretched or isDeadVol or isPanicVol or isMagWarn
+        string rsnStr      = isMagWarn ? magRsn : isStretched ? "Uzamış Z>1.5" : isPanicVol ? "Panik Vol>1.6x" : isDeadVol ? "Ölü Vol<0.8x" : "Normal"
+        string riskTxtNow  = useHalfRisk ? ("%" + str.tostring(plan_risk_pct * 0.5, "#.##") + " YARI · " + rsnStr) : ("%" + str.tostring(plan_risk_pct, "#.##") + " TAM · " + rsnStr)
+        color  riskColNow  = useHalfRisk ? #ff9800 : #089981
+        string beNoteNow   = candTier == 7 ? ("T_CONT: " + tcont_trail_mode) : (use_adapt_b_tp and candTier != 6) ? ("ADAPT_B: KER>=0.35 & Vol>=1 → +1.5R/" + str.tostring(adapt_tp_rr, "#.#") + "R") : isHighVol ? ("HighVol (" + str.tostring(vol_ratio, "#.##") + "x) → +1.5R BE Önerilir") : ("Normal (" + str.tostring(vol_ratio, "#.##") + "x) → +1R BE Yapma · EOD 3h+")
+        string entKindNow  = candTier == 8 ? (candEntKind + " (FRONT-RUN)") : candTier == 7 ? (candEntKind + " (T_CONT)") : candTier == 6 ? (candEntKind + " (T6 SCALP)") : candTier == 5 ? (candEntKind + " (T5 REV)") : not candHasFg ? (t3_smart_limit ? (candEntKind + " (T" + str.tostring(candTier) + ")") : "Close (FVG YOK)") : (plan_entry_mode + " (FVG ✓)")
+
+        if alert_dyn_enable
+            string dirEmoji   = candDir == 1 ? "🟢 LONG" : "🔴 SHORT"
+            string beModeLb   = useT7Trail ? ("🔒 2R→+" + str.tostring(plan_be_rr, "#.#") + "R + LH/HL Trail") : plan_lock_mode == "1.5R Kâr Kilidi (2+ Gövde Kapanışı)" ? ("🔒 +" + str.tostring(plan_be_rr, "#.#") + "R Kilit (" + str.tostring(plan_lock_bars) + "+ Kapanış)") : plan_lock_mode == "2R Temasında +1.5R Kilit (V9.9 En İyi)" ? ("🔒 2R→+" + str.tostring(plan_be_rr, "#.#") + "R Kilit") : ("⚖️ BE (+" + str.tostring(plan_be_rr, "#.#") + "R)")
+            string beLine     = showBeLvl ? ("\n" + beModeLb + ": " + str.tostring(beVal, format.mintick)) : ""
+            string tp2RLine   = showSep2R ? ("\n🎯 " + str.tostring(plan_tp1_rr, "#.#") + "R (Prop): " + str.tostring(tp2RVal, format.mintick)) : ""
+            string tp2SwgLine = showSwingBox ? ("\n🚀 TP2 (" + str.tostring(tp2RrEff, "#.##") + "R Swing): " + str.tostring(tp2Val, format.mintick)) : ""
+            string magAlertLn = isMagWarn ? ("\n🧲 Mıknatıs: " + magRsn + " (Yarı risk / üst-alt OB'yi bekle)") : ""
+            string ofLine     = "\n🌊 Orderflow Bias: " + of_biasKind + (of_sessBias == 1 ? " (LONG Uyumlu)" : of_sessBias == -1 ? " (SHORT Uyumlu)" : "")
+            [sigLot, sigRiskUsd] = calc_lot(candEnt, candSl)
+            string dynMsg     = "[SMC_SIGNAL]\n🟡 " + syminfo.ticker + " (" + timeframe.period + ") · " + (candTier == 8 ? "FR" : "T" + str.tostring(candTier)) + " " + dirEmoji +
+                 "\n🏷️ Kademe: " + tLblS + " (" + str.tostring(trigScore) + "/" + str.tostring(maxSc) + (hadOb ? "+OB" : "") + ")" +
+                 "\n📍 Giriş (" + entKindNow + "): " + str.tostring(candEnt, format.mintick) +
+                 "\n🛑 Stop Loss: " + str.tostring(candSl, format.mintick) + " (-%" + str.tostring(candSlPct, "#.##") + ")" +
+                 beLine +
+                 "\n🎯 TP1 (" + str.tostring(tp1RrUsed, "#.##") + "R · " + tp1Tag + "): " + str.tostring(tp1Val, format.mintick) +
+                 tp2RLine +
+                 tp2SwgLine +
+                 "\n💰 Risk Önerisi: " + riskTxtNow +
+                 "\n📦 MT5 Lot: " + fmt_lot_alert(sigLot, sigRiskUsd) +
+                 magAlertLn +
+                 ofLine +
+                 "\n🧠 Yönetim: " + beNoteNow +
+                 "\n✅ Onaylar: " + okS +
+                 "\n⚠️ Eksik: " + missS +
+                 "\n[/SMC_SIGNAL]"
+            alert(dynMsg, alert.freq_once_per_bar_close)
+
+        if chk_show_sig and recentDraw
+            color mkCol = candTier == 1 ? (candDir == 1 ? #00bcd4 : #ab47bc) : candTier == 2 ? #2962ff : candTier == 3 ? #ff9800 : candTier == 4 ? #fdd835 : candTier == 5 ? #e91e63 : candTier == 6 ? #26a69a : candTier == 7 ? #4dd0e1 : #64ffda
+            string mkTx = candTier == 8 ? ("FR" + (candDir == 1 ? " ▲" : " ▼")) : candTier == 7 ? ("T_CONT" + (candDir == 1 ? " ▲" : " ▼")) : ("T" + str.tostring(candTier) + (candDir == 1 ? " ▲" : " ▼"))
+            array.push(chk_sigLbls, label.new(bar_index, candDir == 1 ? low : high, mkTx, style = label.style_none, textcolor = mkCol, size = chk_size, yloc = candDir == 1 ? yloc.belowbar : yloc.abovebar))
+            while array.size(chk_sigLbls) > 10
+                label.delete(array.shift(chk_sigLbls))
+
+        if plan_enable
+            if plan_active
+                plan_setRight(bar_index, plan_boxes, plan_lines, plan_lbls)
+            bool  immFill    = candIsLim ? false : (candTier == 5 or candTier == 7 or (not candHasFg) or plan_entry_mode == "Close" or (candDir == 1 ? low <= candEnt : high >= candEnt))
+            color tEntCol    = candTier == 1 ? (candDir == 1 ? #00bcd4 : #ab47bc) : candTier == 2 ? #2962ff : candTier == 3 ? #ff9800 : candTier == 4 ? #fdd835 : candTier == 5 ? #e91e63 : candTier == 6 ? #26a69a : candTier == 7 ? #4dd0e1 : #64ffda
+            color tTp1Col    = candTier == 1 ? (candDir == 1 ? #00bcd4 : #ab47bc) : candTier == 2 ? #089981 : candTier == 3 ? #fb8c00 : candTier == 4 ? #fbc02d : candTier == 5 ? #e91e63 : candTier == 6 ? #26a69a : candTier == 7 ? #00acc1 : #1de9b6
+            color tTp2Col    = candTier == 1 ? (candDir == 1 ? #00e5ff : #e040fb) : candTier == 2 ? #00e676 : candTier == 3 ? #ffb74d : candTier == 4 ? #fff176 : candTier == 5 ? #ff4081 : candTier == 6 ? #00bfa5 : candTier == 7 ? #80deea : #a7ffeb
+            color tLblTxt    = (candTier == 1 and candDir == 1) or candTier == 3 or candTier == 4 or candTier == 7 or candTier == 8 ? color.black : color.white
+            string holdTxt   = candTier == 1 ? "T1 A+ 2R–3R ★" : candTier == 2 ? "T2 STD 2R–3R" : candTier == 3 ? "T3 FLEX 2R–3R" : candTier == 4 ? "T4 RNG 2R–3R" : candTier == 5 ? "T5 REV 2R (EOD)" : candTier == 6 ? ("T6 SCALP " + str.tostring(t6_tp_rr, "#.##") + "R") : candTier == 7 ? "T_CONT SWING TRAIL ★" : "FR FRONT-RUN 2R–3R"
+
+            plan_dir       := candDir
+            plan_tier      := candTier
+            plan_active    := true
+            plan_filled    := immFill
+            plan_fillTime  := immFill ? time : na
+            plan_trailSl   := candSl
+            plan_segLo     := low
+            plan_segHi     := high
+            plan_hiSince   := high
+            plan_loSince   := low
+            plan_beHit     := false
+            plan_lockHit   := false
+            plan_adaptHit  := false
+            plan_beClsCnt  := 0
+            plan_swgBox    := na
+            plan_tp2Line   := na
+            plan_tp2Lbl    := na
+            plan_riskTxt   := riskTxtNow
+            plan_riskCol   := riskColNow
+            plan_beNote    := beNoteNow
+            plan_isLim     := candIsLim
+            plan_startBar  := bar_index
+            plan_score     := trigScore
+            plan_hadOb     := hadOb
+            plan_hadFvg    := candHasFg
+            plan_hadHtf    := hadHtf
+            plan_hadInd    := candIndOk
+            plan_tierLbl   := tLblS
+            plan_okList    := okS
+            plan_missList  := missS
+            plan_entryKind := entKindNow
+            array.set(pLvls, 0, candEnt)
+            array.set(pLvls, 1, candSl)
+            array.set(pLvls, 2, beVal)
+            array.set(pLvls, 3, tp1Val)
+            array.set(pLvls, 4, tp2Val)
+            array.set(pLvls, 5, candSlPct)
+            array.set(pLvls, 6, tp2RVal)
+            plan_status   := immFill ? "IN TRADE" : "WAIT FILL"
+            plan_stCol    := immFill ? tTp1Col : #2962ff
+            if recentPlan
+                int initR = bar_index + plan_pad_bars
+                array.clear(plan_boxes)
+                array.clear(plan_lines)
+                array.clear(plan_lbls)
+                array.push(plan_boxes, box.new(bar_index, math.max(candEnt, candSl), initR, math.min(candEnt, candSl), border_color = color.new(#f23645, 70), bgcolor = color.new(#f23645, 88)))
+                array.push(plan_boxes, box.new(bar_index, math.max(candEnt, tp1Val), initR, math.min(candEnt, tp1Val), border_color = color.new(tTp1Col, 72), bgcolor = color.new(tTp1Col, 90)))
+                if showSwingBox
+                    box sb = box.new(bar_index, math.max(tp1Val, tp2Val), initR, math.min(tp1Val, tp2Val), border_color = color.new(tTp2Col, 40), bgcolor = color.new(tTp2Col, 78), text = holdTxt, text_color = color.new(tTp2Col, 15), text_size = size.tiny, text_halign = text.align_center, text_valign = text.align_center)
+                    array.push(plan_boxes, sb)
+                    plan_swgBox := sb
+                plan_lvl(bar_index, initR, candEnt, tEntCol, 2, false, "ENTRY " + str.tostring(candEnt, format.mintick) + " " + badgeEff, tLblTxt, plan_lines, plan_lbls)
+                plan_lvl(bar_index, initR, candSl, #f23645, 2, false, "SL -" + str.tostring(candSlPct, "#.##") + "% (" + str.tostring(plan_risk_pct, "#.#") + "% R)", color.white, plan_lines, plan_lbls)
+                if showBeLvl
+                    string beLvlTxt = plan_lock_mode == "1.5R Kâr Kilidi (2+ Gövde Kapanışı)" ? ("LOCK +" + str.tostring(plan_be_rr, "#.#") + "R (" + str.tostring(plan_lock_bars) + "+ Kapanış)") : plan_lock_mode == "2R Temasında +1.5R Kilit (V9.9 En İyi)" ? ("LOCK +" + str.tostring(plan_be_rr, "#.#") + "R (2R'de)") : ("BE +" + str.tostring(plan_be_rr, "#.#") + "R")
+                    plan_lvl(bar_index, initR, beVal, color.new(#ff9800, 20), 1, true, beLvlTxt, color.white, plan_lines, plan_lbls)
+                plan_lvl(bar_index, initR, tp1Val, tTp1Col, 1, true, str.tostring(tp1RrUsed, "#.##") + "R (" + tp1Tag + ")", tLblTxt, plan_lines, plan_lbls)
+                if showSep2R
+                    plan_lvl(bar_index, initR, tp2RVal, color.new(#2962ff, 0), 1, true, str.tostring(plan_tp1_rr, "#.#") + "R (PROP TP)", color.white, plan_lines, plan_lbls)
+                if showSwingBox
+                    plan_lvl(bar_index, initR, tp2Val, tTp2Col, 2, false, str.tostring(tp2RrEff, "#.#") + "R ★ (SWING)", color.black, plan_lines, plan_lbls)
+                    plan_tp2Line := array.get(plan_lines, array.size(plan_lines) - 1)
+                    plan_tp2Lbl  := array.get(plan_lbls, array.size(plan_lbls) - 1)
+
+if plan_enable and plan_active and bar_index > plan_startBar
+    plan_setRight(bar_index + plan_pad_bars, plan_boxes, plan_lines, plan_lbls)
+
+hud_row(table t, int r, string k, string v, color bg, color fg, string sz) =>
+    table.cell(t, 0, r, k, text_size = sz, bgcolor = HUD_BG, text_color = HUD_MUTED)
+    table.cell(t, 1, r, v, text_size = sz, bgcolor = bg, text_color = fg)
+
+// ── Compact Dark XAU Checklist HUD (Bottom Right, 10 Rows) ───────────────────────────────────────
+if chk_enable and barstate.islast
+    var chk_tbl = table.new(chk_loc, 2, 11, HUD_BG, HUD_BORDER, 1, HUD_BORDER, 1)
+    string htfLbl = chk_htf == "60" ? "1H" : chk_htf == "240" ? "4H" : chk_htf == "D" ? "1D" : chk_htf
+    color  dirCol = chk_dir == 1 ? #089981 : chk_dir == -1 ? #f23645 : HUD_MUTED
+    string dirTxt = chk_dir == 1 ? "LONG BIAS" : chk_dir == -1 ? "SHORT BIAS" : "NEUTRAL"
+    table.cell(chk_tbl, 0, 0, "XAU ENTRY CHECKLIST", text_size = chk_size, bgcolor = HUD_HDR_BG, text_color = chart.fg_color)
+    table.cell(chk_tbl, 1, 0, dirTxt, text_size = chk_size, bgcolor = HUD_HDR_BG, text_color = dirCol)
+    bool   c1_opp = chk_dir != 0 and chk_htfBias == -chk_dir
+    string r1Txt  = c1_htf ? (chk_htfBias == 1 ? (chk_inDiscount ? "✓ BULL · Disc" : "✓ BULL") : (chk_inPremium ? "✓ BEAR · Prem" : "✓ BEAR")) : c1_opp ? (chk_htfBias == 1 ? "✗ HTF BULL" : "✗ HTF BEAR") : "⏳ FLAT"
+    hud_row(chk_tbl, 1, "1. HTF Bias (" + htfLbl + ")", r1Txt, c1_htf ? color.new(dirCol, 86) : c1_opp ? color.new(#ff9800, 88) : HUD_BG, c1_htf ? dirCol : c1_opp ? #ff9800 : HUD_MUTED, chk_size)
+    hud_row(chk_tbl, 2, "2. Session Window", c2_sess ? "✓ ACTIVE" : "⏳ OFF", c2_sess ? color.new(#089981, 86) : HUD_BG, c2_sess ? #089981 : HUD_MUTED, chk_size)
+    hud_row(chk_tbl, 3, "3. LQ Sweep", c3_swp ? (chk_dir == 1 ? "✓ SSL" : "✓ BSL") : "⏳ WAIT", c3_swp ? color.new(#089981, 86) : HUD_BG, c3_swp ? #089981 : HUD_MUTED, chk_size)
+    hud_row(chk_tbl, 4, "4. LTF MSS + Disp", c5_shift ? (mss_close_qual_on ? "✓ BROKEN (Q60)" : "✓ BROKEN") : "⏳ WAIT", c5_shift ? color.new(#089981, 86) : HUD_BG, c5_shift ? #089981 : HUD_MUTED, chk_size)
+    string r5Txt = c6_fvg ? "✓ ACTIVE" : show_t3 ? (t3_smart_limit ? "· ESNEK (T3 Limit)" : "· ESNEK (T3 Close)") : "⏳ WAIT"
+    hud_row(chk_tbl, 5, "5. Entry FVG", r5Txt, c6_fvg ? color.new(#089981, 86) : show_t3 ? color.new(#ff9800, 90) : HUD_BG, c6_fvg ? #089981 : show_t3 ? #ff9800 : HUD_MUTED, chk_size)
+    string r6Txt = not ds_enable ? "· KAPALI" : c7_ob ? (chk_dir == 1 ? "◆ DEMAND OB (T1)" : "◆ SUPPLY OB (T1)") : "· YOK"
+    color  r6Col = c7_ob ? (chk_dir == 1 ? #00bcd4 : #ab47bc) : HUD_MUTED
+    hud_row(chk_tbl, 6, "6. Demand / Supply OB", r6Txt, c7_ob ? color.new(r6Col, 86) : HUD_BG, r6Col, chk_size)
+    color  scCol = (c3_swp and c5_shift and c7_ob and c1_htf) ? (chk_dir == 1 ? #00e5ff : #e040fb) : (c3_swp and c5_shift and c6_fvg and c1_htf) ? #089981 : (chk_score >= 3 ? #ff9800 : HUD_MUTED)
+    string scTxt = (c3_swp and c5_shift) ? ("READY (" + str.tostring(chk_score) + "/" + str.tostring(maxSc) + (c7_ob ? "+OB" : "") + ")") : ("WAIT (" + str.tostring(chk_score) + "/" + str.tostring(maxSc) + ")")
+    table.cell(chk_tbl, 0, 7, "SETUP SCORE", text_size = chk_size, bgcolor = HUD_HDR_BG, text_color = chart.fg_color)
+    table.cell(chk_tbl, 1, 7, scTxt, text_size = chk_size, bgcolor = (c3_swp and c5_shift) ? color.new(scCol, 82) : HUD_HDR_BG, text_color = scCol)
+    if plan_enable
+        hud_row(chk_tbl, 8, "TRADE PLAN", plan_active ? ((plan_tier == 8 ? "FR" : "T" + str.tostring(plan_tier)) + " · " + plan_status) : plan_status, plan_active ? color.new(plan_stCol, 86) : HUD_BG, plan_stCol, chk_size)
+    else
+        table.clear(chk_tbl, 0, 8, 1, 8)
+    color ofCol = of_sessBias == 1 ? #089981 : of_sessBias == -1 ? #f23645 : HUD_MUTED
+    hud_row(chk_tbl, 9, "PDHL ORDERFLOW", of_biasKind, of_sessBias != 0 ? color.new(ofCol, 86) : HUD_BG, ofCol, chk_size)
+    bool   chkHasPx = not na(array.get(pLvls, 0)) and not na(array.get(pLvls, 1))
+    [chkLot, chkUsd] = calc_lot(array.get(pLvls, 0), array.get(pLvls, 1))
+    color  chkLotCl = not chkHasPx ? HUD_MUTED : chkLot < lot_step ? #ff9800 : #fbc02d
+    hud_row(chk_tbl, 10, "MT5 Lot (%" + str.tostring(lot_risk_pct, "#.##") + ")", chkHasPx ? fmt_lot_hud(chkLot, chkUsd) : "—", chkHasPx ? color.new(chkLotCl, 86) : HUD_BG, chkLotCl, chk_size)
+
+// ── Empty-Space XAU Tier & Confirmation Panel (Top Right) ────────────────────────────────────────
+if flex_hud_enable and barstate.islast
+    var flex_tbl = table.new(flex_hud_loc, 2, 11, HUD_BG, HUD_BORDER, 1, HUD_BORDER, 1)
+    bool   hasPlan = plan_tier > 0
+    color  tCol    = not hasPlan ? HUD_MUTED : plan_tier == 1 ? (plan_dir == 1 ? #00bcd4 : #ab47bc) : plan_tier == 2 ? #2962ff : plan_tier == 3 ? #ff9800 : plan_tier == 4 ? #fdd835 : plan_tier == 5 ? #e91e63 : plan_tier == 6 ? #26a69a : plan_tier == 7 ? #4dd0e1 : #64ffda
+    string lastSc  = not hasPlan ? "BEKLİYOR" : ((plan_dir == 1 ? "LONG " : "SHORT ") + str.tostring(plan_score) + "/" + str.tostring(maxSc) + (plan_hadOb ? " + OB" : ""))
+    color  missCol = not hasPlan ? HUD_MUTED : (plan_tier == 1 and plan_missList == "EKSİK YOK (TAM)") ? #089981 : #ff9800
+    string fltLine = "T1:" + (show_t1 ? "✓" : "✗") + " T2:" + (show_t2 ? "✓" : "✗") + " T3:" + (show_t3 ? "✓" : "✗") + " T5:" + (show_t5 ? "✓" : "✗") + " T6:" + (show_t6 ? "✓" : "✗") + " T7:" + (show_tcont ? "✓" : "✗") + " M1b:" + (use_pdhl_bias_flt ? "✓" : "✗") + " FR:" + (show_frontrun_m2a ? "✓" : "✗") + " Adp:" + (use_adapt_b_tp ? "✓" : "✗")
+    bool   inCdNow = use_post_tp_cd and ((chk_dir == 1 and bar_index <= tpCdBullUntil) or (chk_dir == -1 and bar_index <= tpCdBearUntil))
+    int    heldMins   = plan_active and plan_filled and not na(plan_fillTime) ? math.max(0, int((time - plan_fillTime) / 60000)) : 0
+    bool   isStaleEod = plan_active and plan_filled and heldMins >= 180
+    string durStr     = plan_entryKind + " · " + plan_status + (isStaleEod ? (" · ⏱ " + str.tostring(heldMins / 60.0, "#.#") + "h BAYAT") : "")
+    string beDisp     = plan_beNote + (inCdNow ? " · ⏸ TP SOĞUMA" : "") + (of_sessBias != 0 ? (" · " + of_biasKind) : "")
+    table.cell(flex_tbl, 0, 0, "KADEMELİ ONAY & PLAN PANELİ", text_size = flex_hud_size, bgcolor = HUD_HDR_BG, text_color = chart.fg_color)
+    table.cell(flex_tbl, 1, 0, "XAU · ALTIN ÖZEL", text_size = flex_hud_size, bgcolor = HUD_HDR_BG, text_color = #fbc02d)
+    hud_row(flex_tbl, 1, "Aktif Kademe", plan_tierLbl, hasPlan ? color.new(tCol, 84) : HUD_BG, tCol, flex_hud_size)
+    hud_row(flex_tbl, 2, "Son İşlem Skoru", lastSc, hasPlan ? color.new(tCol, 86) : HUD_BG, tCol, flex_hud_size)
+    hud_row(flex_tbl, 3, "Tutan Onaylar ✓", plan_okList, hasPlan ? color.new(#089981, 88) : HUD_BG, hasPlan ? #089981 : HUD_MUTED, flex_hud_size)
+    hud_row(flex_tbl, 4, "Kapatılan / Eksik ✗", plan_missList, hasPlan ? color.new(missCol, 88) : HUD_BG, missCol, flex_hud_size)
+    hud_row(flex_tbl, 5, "Giriş & Durum", durStr, plan_active ? color.new(isStaleEod ? #ff9800 : plan_stCol, 88) : HUD_BG, isStaleEod ? #ff9800 : plan_stCol, flex_hud_size)
+    hud_row(flex_tbl, 6, "Önerilen Risk (V9.4b)", plan_riskTxt, hasPlan ? color.new(plan_riskCol, 88) : HUD_BG, plan_riskCol, flex_hud_size)
+    hud_row(flex_tbl, 7, "BE / Yönetim (V11)", beDisp, HUD_BG, inCdNow ? #ff9800 : HUD_MUTED, flex_hud_size)
+    hud_row(flex_tbl, 8, "Kademe Filtreleri", fltLine, HUD_BG, chart.fg_color, flex_hud_size)
+    hud_row(flex_tbl, 9, "Renk Anahtarı", "T1:Trk/Mor · T2:Mavi · T3:Trn · T4:Sarı · T5:Pembe · T6:Zümrüt · T7:Buz · FR:Mint", HUD_BG, HUD_MUTED, flex_hud_size)
+    bool   flxHasPx = not na(array.get(pLvls, 0)) and not na(array.get(pLvls, 1))
+    [flxLot, flxUsd] = calc_lot(array.get(pLvls, 0), array.get(pLvls, 1))
+    color  flxLotCl = not flxHasPx ? HUD_MUTED : flxLot < lot_step ? #ff9800 : #fbc02d
+    hud_row(flex_tbl, 10, "MT5 Lot (%" + str.tostring(lot_risk_pct, "#.##") + ")", flxHasPx ? fmt_lot_hud(flxLot, flxUsd) : "—", flxHasPx ? color.new(flxLotCl, 86) : HUD_BG, flxLotCl, flex_hud_size)
+
+alertcondition(alertT1Long, "XAU T1 A+ Demand LONG", "XAU Flex [T1 A+ LONG] confirmed on {{ticker}} ({{interval}})")
+alertcondition(alertT1Short, "XAU T1 A+ Supply SHORT", "XAU Flex [T1 A+ SHORT] confirmed on {{ticker}} ({{interval}})")
+alertcondition(alertT2, "XAU T2 Standart Setup", "XAU Flex [T2 STD] confirmed on {{ticker}} ({{interval}})")
+alertcondition(alertT3, "XAU T3 FVG-Esnek Setup", "XAU Flex [T3 FLEX] confirmed on {{ticker}} ({{interval}})")
+alertcondition(alertT4, "XAU T4 Range Dönüşü Setup", "XAU Flex [T4 RANGE] confirmed on {{ticker}} ({{interval}})")
+alertcondition(alertT5, "XAU T5 Gün İçi PDH/PDL Dönüşü", "XAU Flex [T5 REV] confirmed on {{ticker}} ({{interval}})")
+alertcondition(alertT6, "XAU T6 Seans H/L Scalp (V10)", "XAU Flex [T6 SCALP] confirmed on {{ticker}} ({{interval}})")
+alertcondition(alertT7, "XAU T7 T_CONT Trend Devamı (V10)", "XAU Flex [T7 T_CONT] confirmed on {{ticker}} ({{interval}})")
+alertcondition(alertFrM2a, "XAU M2a Front-Run Near-Sweep (V10)", "XAU Flex [M2a FR] confirmed on {{ticker}} ({{interval}})")

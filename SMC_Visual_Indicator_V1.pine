@@ -1,0 +1,898 @@
+//@version=5
+// Tarih / Saat: 2026-11-27 15:43 (+03:00)
+indicator("SMC Visual V2.2 (ICT Killzones + AMD + Clean SMC)", shorttitle="SMC Visual V2.2", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
+
+// ============================================================================
+// 1. KULLANICI GIRDILERI
+// ============================================================================
+string GRP_KZ    = "1. ICT Killzones (Fiyata Oturan Kutular & Likidite)"
+string i_tz      = input.string("America/New_York", "Saat Dilimi", options=["America/New_York", "Europe/Istanbul", "Europe/London", "UTC"], group=GRP_KZ)
+bool   i_showKZ  = input.bool(true, "Killzone Kutularini Goster", group=GRP_KZ)
+bool   i_showKZL = input.bool(true, "Killzone High/Low Cizgilerini Uzat", group=GRP_KZ)
+int    i_kzDays  = input.int(5, "Ekranda Tutulacak Son Gun Sayisi", minval=1, maxval=20, group=GRP_KZ)
+string i_asiaSes = input.session("2000-0000", "ASIA Killzone", group=GRP_KZ)
+string i_ldnSes  = input.session("0200-0500", "LNDN Killzone", group=GRP_KZ)
+string i_nyamSes = input.session("0930-1100", "NYAM Killzone", group=GRP_KZ)
+string i_nypmSes = input.session("1330-1600", "NYPM Killzone", group=GRP_KZ)
+color  i_cAsia   = input.color(#2962ff, "ASIA Rengi", group=GRP_KZ)
+color  i_cLdn    = input.color(#f23645, "LNDN Rengi", group=GRP_KZ)
+color  i_cNYAM   = input.color(#089981, "NYAM Rengi", group=GRP_KZ)
+color  i_cNYPM   = input.color(#9c27b0, "NYPM Rengi", group=GRP_KZ)
+
+string GRP_HTF   = "2. ICT HTF Likidite Pivotlari (PD / PW / PM)"
+bool   i_showPD  = input.bool(true, "PDH / PDL (Onceki Gun) Goster", group=GRP_HTF)
+bool   i_showPW  = input.bool(true, "PWH / PWL (Onceki Hafta) Goster", group=GRP_HTF)
+bool   i_showPM  = input.bool(true, "PMH / PML (Onceki Ay) Goster", group=GRP_HTF)
+bool   i_showMid = input.bool(true, "Orta Noktalari (PDM / PWM / PMM) Goster", group=GRP_HTF)
+bool   i_showMO  = input.bool(true, "00:00 NY Midnight Open Cizgisi", group=GRP_HTF)
+
+string GRP_STR   = "3. Piyasa Yapisi (BOS / CHoCH & Swing)"
+bool   i_showSwg = input.bool(true, "Ana Yapi Kirilimlarini Goster (BOS / CHoCH)", group=GRP_STR)
+int    i_swgLen  = input.int(10, "Ana Swing Periyodu", minval=4, maxval=50, group=GRP_STR)
+bool   i_showInt = input.bool(true, "Ic Yapi Kirilimlarini Goster (iBOS / iCHoCH)", group=GRP_STR)
+int    i_intLen  = input.int(3, "Ic Yapi Periyodu", minval=2, maxval=12, group=GRP_STR)
+bool   i_showHL  = input.bool(true, "Swing Etiketlerini Goster (HH / HL / LH / LL)", group=GRP_STR)
+int    i_maxStr  = input.int(16, "Maksimum Yapi Cizgisi Sayisi", minval=4, maxval=60, group=GRP_STR)
+
+string GRP_SWP   = "4. Likidite Supurmesi (LQ Sweep)"
+bool   i_showSwp = input.bool(true, "Minimalist Sweep Isaretleri (BSL / SSL)", group=GRP_SWP)
+float  i_bodyATR = input.float(0.25, "Min Sweep Govde Gucu (ATR Carpan)", minval=0.0, step=0.05, group=GRP_SWP)
+int    i_coolBar = input.int(5, "Ayni Yonde Sweep Bekleme (Mum)", minval=1, maxval=30, group=GRP_SWP)
+
+string GRP_FVG   = "5. FVG / Otomatik iFVG & Order Block (Temiz Gorunum)"
+bool   i_showFVG = input.bool(true, "Aktif FVG Kutularini Goster", group=GRP_FVG)
+bool   i_showIFV = input.bool(true, "Kirilan FVG -> iFVG Donusumu", group=GRP_FVG)
+bool   i_fvgShrk = input.bool(true, "FVG Dinamik Daraltma (Dolan Kismi Kirp)", group=GRP_FVG)
+bool   i_fvgCE   = input.bool(true, "FVG %50 Orta Cizgisi (CE)", group=GRP_FVG)
+bool   i_hideMit = input.bool(true, "Mitige Olan Kutulari Otomatik Kaldir", group=GRP_FVG)
+float  i_minFvgA = input.float(0.40, "Min FVG Boyutu (ATR Carpan)", minval=0.0, step=0.05, group=GRP_FVG)
+int    i_maxFvg  = input.int(3, "Ekrandaki Maks Aktif FVG / iFVG", minval=1, maxval=20, group=GRP_FVG)
+bool   i_showOB  = input.bool(true, "Order Block (OB) Kutularini Goster", group=GRP_FVG)
+float  i_obDispA = input.float(0.80, "OB Icin Min Displacement (ATR)", minval=0.2, step=0.1, group=GRP_FVG)
+int    i_maxOB   = input.int(2, "Ekrandaki Maks Aktif OB", minval=1, maxval=15, group=GRP_FVG)
+
+string GRP_UI    = "6. ICT Ozet & Istatistik Tablosu"
+bool   i_showUI  = input.bool(true, "Sag Ust ICT Tablosunu Goster", group=GRP_UI)
+
+string GRP_AMD    = "7. AMD / Power of 3 (Konsolidasyon -> Manipulasyon -> Dagitim)"
+bool   i_showAMD  = input.bool(true, "AMD (A -> M -> D) Etiketleri & Durumu", group=GRP_AMD)
+bool   i_showAmdT = input.bool(true, "Aktif Gun Dagitim Hedef Cizgisi (DOL)", group=GRP_AMD)
+
+// ============================================================================
+// 2. VERI YAPILARI (UDT)
+// ============================================================================
+type KzTracker
+    box   curBox
+    line  hiLn
+    line  loLn
+    label hiLb
+    label loLb
+    float hi
+    float lo
+    int   hiBar
+    int   loBar
+    bool  hiSwept
+    bool  loSwept
+    float lastRng
+    int   totSess
+    int   hiSwpCnt
+    int   loSwpCnt
+    bool  prevIn
+    bool  cntHi
+    bool  cntLo
+
+type FvgZone
+    box   bx
+    line  ceLn
+    float top
+    float bot
+    float origTop
+    float origBot
+    bool  isBull
+    int   state // 0 = FVG, 1 = iFVG
+
+type ObZone
+    box   bx
+    float top
+    float bot
+    bool  isBull
+
+// ============================================================================
+// 3. TOP-LEVEL NON-REPAINTING SERILER
+// ============================================================================
+float atrVal  = ta.atr(14)
+float safeAtr = na(atrVal) ? (high - low) : atrVal
+
+float swgPH = ta.pivothigh(high, i_swgLen, i_swgLen)
+float swgPL = ta.pivotlow(low, i_swgLen, i_swgLen)
+float intPH = ta.pivothigh(high, i_intLen, i_intLen)
+float intPL = ta.pivotlow(low, i_intLen, i_intLen)
+
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], barmerge.gaps_off, barmerge.lookahead_on)
+[pwh, pwl] = request.security(syminfo.tickerid, "W", [high[1], low[1]], barmerge.gaps_off, barmerge.lookahead_on)
+[pmh, pml] = request.security(syminfo.tickerid, "M", [high[1], low[1]], barmerge.gaps_off, barmerge.lookahead_on)
+
+bool isNewDay   = ta.change(time("D")) != 0
+bool isNewWeek  = ta.change(time("W")) != 0
+bool isNewMonth = ta.change(time("M")) != 0
+
+bool inAsia = not na(time(timeframe.period, i_asiaSes, i_tz))
+bool inLdn  = not na(time(timeframe.period, i_ldnSes, i_tz))
+bool inNYAM = not na(time(timeframe.period, i_nyamSes, i_tz))
+bool inNYPM = not na(time(timeframe.period, i_nypmSes, i_tz))
+bool inMidO = not na(time(timeframe.period, "0000-0015", i_tz))
+
+// ============================================================================
+// 4. KILLZONE KUTULARI & SEANS LIKIDITESI YONETIMI
+// ============================================================================
+var array<box>   kzBoxHist  = array.new<box>()
+var array<line>  kzLineHist = array.new<line>()
+var array<label> kzLblHist  = array.new<label>()
+
+var KzTracker kzAsia = KzTracker.new(na, na, na, na, na, na, na, 0, 0, false, false, 0.0, 0, 0, 0, false, false, false)
+var KzTracker kzLdn  = KzTracker.new(na, na, na, na, na, na, na, 0, 0, false, false, 0.0, 0, 0, 0, false, false, false)
+var KzTracker kzNYAM = KzTracker.new(na, na, na, na, na, na, na, 0, 0, false, false, 0.0, 0, 0, 0, false, false, false)
+var KzTracker kzNYPM = KzTracker.new(na, na, na, na, na, na, na, 0, 0, false, false, 0.0, 0, 0, 0, false, false, false)
+
+f_updateKz(KzTracker t, bool active, color col, string nameTag, int maxDays) =>
+    if active
+        if not t.prevIn
+            if not na(t.hiLn) and not t.hiSwept
+                line.set_x2(t.hiLn, bar_index - 1)
+                if not na(t.hiLb)
+                    label.set_x(t.hiLb, bar_index - 1)
+            if not na(t.loLn) and not t.loSwept
+                line.set_x2(t.loLn, bar_index - 1)
+                if not na(t.loLb)
+                    label.set_x(t.loLb, bar_index - 1)
+
+            t.hi      := high
+            t.lo      := low
+            t.hiBar   := bar_index
+            t.loBar   := bar_index
+            t.hiSwept := false
+            t.loSwept := false
+            t.cntHi   := false
+            t.cntLo   := false
+            t.totSess += 1
+            t.lastRng := high - low
+
+            if i_showKZ
+                t.curBox := box.new(bar_index, high, bar_index, low, border_color=color.new(col, 55), border_width=1, bgcolor=color.new(col, 85))
+                array.push(kzBoxHist, t.curBox)
+                if array.size(kzBoxHist) > maxDays * 4
+                    box.delete(array.shift(kzBoxHist))
+
+            if i_showKZL
+                t.hiLn := line.new(bar_index, high, bar_index + 4, high, color=color.new(col, 25), style=line.style_solid, width=1)
+                t.loLn := line.new(bar_index, low, bar_index + 4, low, color=color.new(col, 25), style=line.style_solid, width=1)
+                t.hiLb := label.new(bar_index + 4, high, nameTag + " High", style=label.style_none, textcolor=col, size=size.tiny, yloc=yloc.price)
+                t.loLb := label.new(bar_index + 4, low, nameTag + " Low", style=label.style_none, textcolor=col, size=size.tiny, yloc=yloc.price)
+                array.push(kzLineHist, t.hiLn)
+                array.push(kzLineHist, t.loLn)
+                array.push(kzLblHist, t.hiLb)
+                array.push(kzLblHist, t.loLb)
+                while array.size(kzLineHist) > maxDays * 8
+                    line.delete(array.shift(kzLineHist))
+                while array.size(kzLblHist) > maxDays * 8
+                    label.delete(array.shift(kzLblHist))
+        else
+            if high > t.hi
+                t.hi    := high
+                t.hiBar := bar_index
+            if low < t.lo
+                t.lo    := low
+                t.loBar := bar_index
+            t.lastRng := t.hi - t.lo
+            if i_showKZ and not na(t.curBox)
+                box.set_top(t.curBox, t.hi)
+                box.set_bottom(t.curBox, t.lo)
+                box.set_right(t.curBox, bar_index)
+            if i_showKZL
+                if not na(t.hiLn)
+                    line.set_xy1(t.hiLn, t.hiBar, t.hi)
+                    line.set_xy2(t.hiLn, bar_index + 4, t.hi)
+                if not na(t.hiLb)
+                    label.set_xy(t.hiLb, bar_index + 4, t.hi)
+                if not na(t.loLn)
+                    line.set_xy1(t.loLn, t.loBar, t.lo)
+                    line.set_xy2(t.loLn, bar_index + 4, t.lo)
+                if not na(t.loLb)
+                    label.set_xy(t.loLb, bar_index + 4, t.lo)
+    else
+        if not na(t.hi) and not t.hiSwept
+            if high > t.hi
+                t.hiSwept := true
+                if not t.cntHi
+                    t.hiSwpCnt += 1
+                    t.cntHi    := true
+                if not na(t.hiLn)
+                    line.set_x2(t.hiLn, bar_index)
+                if not na(t.hiLb)
+                    label.set_x(t.hiLb, bar_index)
+            else if i_showKZL and not na(t.hiLn)
+                line.set_x2(t.hiLn, bar_index + 4)
+                if not na(t.hiLb)
+                    label.set_x(t.hiLb, bar_index + 4)
+
+        if not na(t.lo) and not t.loSwept
+            if low < t.lo
+                t.loSwept := true
+                if not t.cntLo
+                    t.loSwpCnt += 1
+                    t.cntLo    := true
+                if not na(t.loLn)
+                    line.set_x2(t.loLn, bar_index)
+                if not na(t.loLb)
+                    label.set_x(t.loLb, bar_index)
+            else if i_showKZL and not na(t.loLn)
+                line.set_x2(t.loLn, bar_index + 4)
+                if not na(t.loLb)
+                    label.set_x(t.loLb, bar_index + 4)
+    t.prevIn := active
+
+f_updateKz(kzAsia, inAsia, i_cAsia, "ASIA", i_kzDays)
+f_updateKz(kzLdn,  inLdn,  i_cLdn,  "LNDN", i_kzDays)
+f_updateKz(kzNYAM, inNYAM, i_cNYAM, "NYAM", i_kzDays)
+f_updateKz(kzNYPM, inNYPM, i_cNYPM, "NYPM", i_kzDays)
+
+// ============================================================================
+// 5. HTF PIVOTLAR (PDH/PDL, PWH/PWL, PMH/PML, MIDNIGHT OPEN)
+// ============================================================================
+var line  pdhLn = na
+var line  pdlLn = na
+var line  pdmLn = na
+var label pdhLb = na
+var label pdlLb = na
+var label pdmLb = na
+var int   pdTot = 0
+var int   pdHiCnt = 0
+var int   pdLoCnt = 0
+var bool  pdHiHit = false
+var bool  pdLoHit = false
+
+var line  pwhLn = na
+var line  pwlLn = na
+var line  pwmLn = na
+var label pwhLb = na
+var label pwlLb = na
+var label pwmLb = na
+var int   pwTot = 0
+var int   pwHiCnt = 0
+var int   pwLoCnt = 0
+var bool  pwHiHit = false
+var bool  pwLoHit = false
+
+var line  pmhLn = na
+var line  pmlLn = na
+var line  pmmLn = na
+var label pmhLb = na
+var label pmlLb = na
+var label pmmLb = na
+var int   pmTot = 0
+var int   pmHiCnt = 0
+var int   pmLoCnt = 0
+var bool  pmHiHit = false
+var bool  pmLoHit = false
+
+var line  moLn = na
+var label moLb = na
+
+if (isNewDay or (na(pdhLn) and not na(pdh))) and not na(pdh)
+    line.delete(pdhLn)
+    line.delete(pdlLn)
+    line.delete(pdmLn)
+    label.delete(pdhLb)
+    label.delete(pdlLb)
+    label.delete(pdmLb)
+    pdTot += 1
+    pdHiHit := false
+    pdLoHit := false
+    if i_showPD
+        float pdm = (pdh + pdl) * 0.5
+        pdhLn := line.new(bar_index, pdh, bar_index + 8, pdh, color=color.new(#2962ff, 15), style=line.style_dotted, width=1)
+        pdlLn := line.new(bar_index, pdl, bar_index + 8, pdl, color=color.new(#2962ff, 15), style=line.style_dotted, width=1)
+        pdhLb := label.new(bar_index + 8, pdh, "PDH", style=label.style_none, textcolor=#2962ff, size=size.tiny, yloc=yloc.price)
+        pdlLb := label.new(bar_index + 8, pdl, "PDL", style=label.style_none, textcolor=#2962ff, size=size.tiny, yloc=yloc.price)
+        if i_showMid
+            pdmLn := line.new(bar_index, pdm, bar_index + 8, pdm, color=color.new(#2962ff, 45), style=line.style_dotted, width=1)
+            pdmLb := label.new(bar_index + 8, pdm, "PDM", style=label.style_none, textcolor=color.new(#2962ff, 25), size=size.tiny, yloc=yloc.price)
+
+if not na(pdh)
+    if high >= pdh and not pdHiHit
+        pdHiHit := true
+        pdHiCnt += 1
+    if low <= pdl and not pdLoHit
+        pdLoHit := true
+        pdLoCnt += 1
+    if not na(pdhLn)
+        line.set_x2(pdhLn, bar_index + 8)
+        label.set_x(pdhLb, bar_index + 8)
+        line.set_x2(pdlLn, bar_index + 8)
+        label.set_x(pdlLb, bar_index + 8)
+    if not na(pdmLn)
+        line.set_x2(pdmLn, bar_index + 8)
+        label.set_x(pdmLb, bar_index + 8)
+
+if (isNewWeek or (na(pwhLn) and not na(pwh))) and not na(pwh)
+    line.delete(pwhLn)
+    line.delete(pwlLn)
+    line.delete(pwmLn)
+    label.delete(pwhLb)
+    label.delete(pwlLb)
+    label.delete(pwmLb)
+    pwTot += 1
+    pwHiHit := false
+    pwLoHit := false
+    if i_showPW
+        float pwm = (pwh + pwl) * 0.5
+        pwhLn := line.new(bar_index, pwh, bar_index + 8, pwh, color=color.new(#089981, 15), style=line.style_dotted, width=1)
+        pwlLn := line.new(bar_index, pwl, bar_index + 8, pwl, color=color.new(#089981, 15), style=line.style_dotted, width=1)
+        pwhLb := label.new(bar_index + 8, pwh, "PWH", style=label.style_none, textcolor=#089981, size=size.tiny, yloc=yloc.price)
+        pwlLb := label.new(bar_index + 8, pwl, "PWL", style=label.style_none, textcolor=#089981, size=size.tiny, yloc=yloc.price)
+        if i_showMid
+            pwmLn := line.new(bar_index, pwm, bar_index + 8, pwm, color=color.new(#089981, 45), style=line.style_dotted, width=1)
+            pwmLb := label.new(bar_index + 8, pwm, "PWM", style=label.style_none, textcolor=color.new(#089981, 25), size=size.tiny, yloc=yloc.price)
+
+if not na(pwh)
+    if high >= pwh and not pwHiHit
+        pwHiHit := true
+        pwHiCnt += 1
+    if low <= pwl and not pwLoHit
+        pwLoHit := true
+        pwLoCnt += 1
+    if not na(pwhLn)
+        line.set_x2(pwhLn, bar_index + 8)
+        label.set_x(pwhLb, bar_index + 8)
+        line.set_x2(pwlLn, bar_index + 8)
+        label.set_x(pwlLb, bar_index + 8)
+    if not na(pwmLn)
+        line.set_x2(pwmLn, bar_index + 8)
+        label.set_x(pwmLb, bar_index + 8)
+
+if (isNewMonth or (na(pmhLn) and not na(pmh))) and not na(pmh)
+    line.delete(pmhLn)
+    line.delete(pmlLn)
+    line.delete(pmmLn)
+    label.delete(pmhLb)
+    label.delete(pmlLb)
+    label.delete(pmmLb)
+    pmTot += 1
+    pmHiHit := false
+    pmLoHit := false
+    if i_showPM
+        float pmm = (pmh + pml) * 0.5
+        pmhLn := line.new(bar_index, pmh, bar_index + 8, pmh, color=color.new(#f23645, 20), style=line.style_dotted, width=1)
+        pmlLn := line.new(bar_index, pml, bar_index + 8, pml, color=color.new(#f23645, 20), style=line.style_dotted, width=1)
+        pmhLb := label.new(bar_index + 8, pmh, "PMH", style=label.style_none, textcolor=#f23645, size=size.tiny, yloc=yloc.price)
+        pmlLb := label.new(bar_index + 8, pml, "PML", style=label.style_none, textcolor=#f23645, size=size.tiny, yloc=yloc.price)
+        if i_showMid
+            pmmLn := line.new(bar_index, pmm, bar_index + 8, pmm, color=color.new(#f23645, 50), style=line.style_dotted, width=1)
+            pmmLb := label.new(bar_index + 8, pmm, "PMM", style=label.style_none, textcolor=color.new(#f23645, 30), size=size.tiny, yloc=yloc.price)
+
+if not na(pmh)
+    if high >= pmh and not pmHiHit
+        pmHiHit := true
+        pmHiCnt += 1
+    if low <= pml and not pmLoHit
+        pmLoHit := true
+        pmLoCnt += 1
+    if not na(pmhLn)
+        line.set_x2(pmhLn, bar_index + 8)
+        label.set_x(pmhLb, bar_index + 8)
+        line.set_x2(pmlLn, bar_index + 8)
+        label.set_x(pmlLb, bar_index + 8)
+    if not na(pmmLn)
+        line.set_x2(pmmLn, bar_index + 8)
+        label.set_x(pmmLb, bar_index + 8)
+
+if i_showMO and inMidO and not inMidO[1]
+    line.delete(moLn)
+    label.delete(moLb)
+    moLn := line.new(bar_index, open, bar_index + 8, open, color=color.new(color.silver, 35), style=line.style_dotted, width=1)
+    moLb := label.new(bar_index + 8, open, "00:00 Open", style=label.style_none, textcolor=color.silver, size=size.tiny, yloc=yloc.price)
+else if i_showMO and not na(moLn)
+    line.set_x2(moLn, bar_index + 8)
+    label.set_x(moLb, bar_index + 8)
+
+// ============================================================================
+// 6. SWING & INTERNAL PIYASA YAPISI (BOS / CHoCH + HH/HL/LH/LL)
+// ============================================================================
+var float lastSwgHi = na
+var float prevSwgHi = na
+var int   lastSwgHiBar = 0
+var bool  swgHiBroken = true
+var bool  swgHiSwept = true
+var float lastSwgLo = na
+var float prevSwgLo = na
+var int   lastSwgLoBar = 0
+var bool  swgLoBroken = true
+var bool  swgLoSwept = true
+var int   swgTrend  = 0
+
+var float lastIntHi = na
+var int   lastIntHiBar = 0
+var bool  intHiBroken = true
+var float lastIntLo = na
+var int   lastIntLoBar = 0
+var bool  intLoBroken = true
+var int   intTrend  = 0
+
+var array<line>  strLines = array.new<line>()
+var array<label> strLbls  = array.new<label>()
+
+if not na(swgPH)
+    prevSwgHi   := lastSwgHi
+    lastSwgHi   := swgPH
+    lastSwgHiBar := bar_index - i_swgLen
+    swgHiBroken := false
+    swgHiSwept  := false
+    if i_showHL and not na(prevSwgHi)
+        string hTag = swgPH > prevSwgHi ? "HH" : "LH"
+        color  hCol = swgPH > prevSwgHi ? color.new(#089981, 20) : color.new(#f23645, 20)
+        label  hl   = label.new(lastSwgHiBar, swgPH, hTag, style=label.style_none, textcolor=hCol, size=size.tiny, yloc=yloc.abovebar)
+        array.push(strLbls, hl)
+
+if not na(swgPL)
+    prevSwgLo   := lastSwgLo
+    lastSwgLo   := swgPL
+    lastSwgLoBar := bar_index - i_swgLen
+    swgLoBroken := false
+    swgLoSwept  := false
+    if i_showHL and not na(prevSwgLo)
+        string lTag = swgPL < prevSwgLo ? "LL" : "HL"
+        color  lCol = swgPL < prevSwgLo ? color.new(#f23645, 20) : color.new(#089981, 20)
+        label  ll   = label.new(lastSwgLoBar, swgPL, lTag, style=label.style_none, textcolor=lCol, size=size.tiny, yloc=yloc.belowbar)
+        array.push(strLbls, ll)
+
+if not na(intPH)
+    lastIntHi    := intPH
+    lastIntHiBar := bar_index - i_intLen
+    intHiBroken  := false
+
+if not na(intPL)
+    lastIntLo    := intPL
+    lastIntLoBar := bar_index - i_intLen
+    intLoBroken  := false
+
+// ============================================================================
+// 7. FVG / iFVG / OB / SWEEP MOTORU (NON-REPAINTING BARSTATE.ISCONFIRMED)
+// ============================================================================
+var array<FvgZone> fvgArr = array.new<FvgZone>()
+var array<ObZone>  obArr  = array.new<ObZone>()
+var int lastBullSwpBar = -999
+var int lastBearSwpBar = -999
+
+var int   amdPhase       = 0
+var int   amdBias        = 0
+var bool  amdManipMarked = false
+var bool  amdDistMarked  = false
+var float amdTargetPx    = na
+var line  amdTgtLn       = na
+var label amdTgtLb       = na
+var array<label> amdLblHist = array.new<label>()
+
+color C_BULL_FVG_BG  = color.new(#089981, 92)
+color C_BULL_FVG_BR  = color.new(#089981, 60)
+color C_BEAR_FVG_BG  = color.new(#f23645, 92)
+color C_BEAR_FVG_BR  = color.new(#f23645, 60)
+color C_BULL_IFVG_BG = color.new(#00bcd4, 93)
+color C_BULL_IFVG_BR = color.new(#00bcd4, 25)
+color C_BEAR_IFVG_BG = color.new(#ff9800, 93)
+color C_BEAR_IFVG_BR = color.new(#ff9800, 25)
+color C_BULL_OB_BG   = color.new(#2962ff, 91)
+color C_BULL_OB_BR   = color.new(#2962ff, 35)
+color C_BEAR_OB_BG   = color.new(#9c27b0, 91)
+color C_BEAR_OB_BR   = color.new(#9c27b0, 35)
+
+f_hasOverlap(array<FvgZone> arr, float topP, float botP, bool bullDir) =>
+    bool dup = false
+    int sz = array.size(arr)
+    if sz > 0
+        for idx = 0 to sz - 1
+            FvgZone z = array.get(arr, idx)
+            if z.isBull == bullDir
+                float ov   = math.min(z.top, topP) - math.max(z.bot, botP)
+                float minH = math.min(z.top - z.bot, topP - botP)
+                if ov > 0 and minH > 0 and ov >= 0.45 * minH
+                    dup := true
+                    break
+    dup
+
+bool condBullSwp     = false
+bool condBearSwp     = false
+bool condBullIFVG    = false
+bool condBearIFVG    = false
+bool condBullOB      = false
+bool condBearOB      = false
+bool condAmdManip    = false
+bool condAmdDistBull = false
+bool condAmdDistBear = false
+
+if inAsia and not inAsia[1]
+    amdPhase       := 1
+    amdBias        := 0
+    amdManipMarked := false
+    amdDistMarked  := false
+    amdTargetPx    := na
+    line.delete(amdTgtLn)
+    label.delete(amdTgtLb)
+    amdTgtLn       := na
+    amdTgtLb       := na
+
+if not inAsia and inAsia[1] and i_showAMD and not na(kzAsia.hi) and not na(kzAsia.lo)
+    int aMidBar = int(math.round((kzAsia.hiBar + kzAsia.loBar) * 0.5))
+    label aLb = label.new(aMidBar, kzAsia.hi, "A", style=label.style_none, textcolor=color.new(i_cAsia, 15), size=size.tiny, yloc=yloc.price)
+    array.push(amdLblHist, aLb)
+
+if barstate.isconfirmed
+    float bodySz = math.abs(close - open)
+    float barRng = high - low
+
+    // --- A. Ana Yapi (BOS / CHoCH) & Order Block ---
+    if not na(lastSwgHi) and not swgHiBroken and close > lastSwgHi
+        bool isChoch = (swgTrend == -1)
+        string tag   = isChoch ? "CHoCH" : "BOS"
+        color  col   = isChoch ? #00e676 : #089981
+        if i_showSwg
+            line  sl = line.new(lastSwgHiBar, lastSwgHi, bar_index, lastSwgHi, color=col, style=isChoch ? line.style_dashed : line.style_solid, width=1)
+            label lb = label.new(int(math.round((lastSwgHiBar + bar_index) * 0.5)), lastSwgHi, tag, style=label.style_none, textcolor=col, size=size.tiny, yloc=yloc.price)
+            array.push(strLines, sl)
+            array.push(strLbls, lb)
+        swgHiBroken := true
+        swgTrend    := 1
+
+        if i_showOB and (barRng >= safeAtr * i_obDispA or bodySz >= safeAtr * 0.5)
+            int obIdx = -1
+            for k = 1 to 15
+                if close[k] < open[k]
+                    obIdx := k
+                    break
+            if obIdx >= 1
+                box bx = box.new(bar_index - obIdx, high[obIdx], bar_index + 11, low[obIdx], border_color=C_BULL_OB_BR, border_width=1, bgcolor=C_BULL_OB_BG, text="Bull OB", text_size=size.tiny, text_color=color.new(color.white, 25), text_halign=text.align_right, text_valign=text.align_center)
+                array.push(obArr, ObZone.new(bx, high[obIdx], low[obIdx], true))
+                condBullOB := true
+
+    if not na(lastSwgLo) and not swgLoBroken and close < lastSwgLo
+        bool isChochB = (swgTrend == 1)
+        string tagB   = isChochB ? "CHoCH" : "BOS"
+        color  colB   = isChochB ? #ff5252 : #f23645
+        if i_showSwg
+            line  slB = line.new(lastSwgLoBar, lastSwgLo, bar_index, lastSwgLo, color=colB, style=isChochB ? line.style_dashed : line.style_solid, width=1)
+            label lbB = label.new(int(math.round((lastSwgLoBar + bar_index) * 0.5)), lastSwgLo, tagB, style=label.style_none, textcolor=colB, size=size.tiny, yloc=yloc.price)
+            array.push(strLines, slB)
+            array.push(strLbls, lbB)
+        swgLoBroken := true
+        swgTrend    := -1
+
+        if i_showOB and (barRng >= safeAtr * i_obDispA or bodySz >= safeAtr * 0.5)
+            int obIdxB = -1
+            for k = 1 to 15
+                if close[k] > open[k]
+                    obIdxB := k
+                    break
+            if obIdxB >= 1
+                box bxB = box.new(bar_index - obIdxB, high[obIdxB], bar_index + 11, low[obIdxB], border_color=C_BEAR_OB_BR, border_width=1, bgcolor=C_BEAR_OB_BG, text="Bear OB", text_size=size.tiny, text_color=color.new(color.white, 25), text_halign=text.align_right, text_valign=text.align_center)
+                array.push(obArr, ObZone.new(bxB, high[obIdxB], low[obIdxB], false))
+                condBearOB := true
+
+    // --- B. Ic Yapi (iBOS / iCHoCH) ---
+    if i_showInt
+        if not na(lastIntHi) and not intHiBroken and close > lastIntHi
+            bool iCh = (intTrend == -1)
+            string iTg = iCh ? "iCHoCH" : "iBOS"
+            color  iCl = color.new(#089981, 30)
+            line   il  = line.new(lastIntHiBar, lastIntHi, bar_index, lastIntHi, color=iCl, style=line.style_dotted, width=1)
+            label  ilb = label.new(int(math.round((lastIntHiBar + bar_index) * 0.5)), lastIntHi, iTg, style=label.style_none, textcolor=iCl, size=size.tiny, yloc=yloc.price)
+            array.push(strLines, il)
+            array.push(strLbls, ilb)
+            intHiBroken := true
+            intTrend    := 1
+
+        if not na(lastIntLo) and not intLoBroken and close < lastIntLo
+            bool iChB = (intTrend == 1)
+            string iTgB = iChB ? "iCHoCH" : "iBOS"
+            color  iClB = color.new(#f23645, 30)
+            line   ilB  = line.new(lastIntLoBar, lastIntLo, bar_index, lastIntLo, color=iClB, style=line.style_dotted, width=1)
+            label  ilbB = label.new(int(math.round((lastIntLoBar + bar_index) * 0.5)), lastIntLo, iTgB, style=label.style_none, textcolor=iClB, size=size.tiny, yloc=yloc.price)
+            array.push(strLines, ilB)
+            array.push(strLbls, ilbB)
+            intLoBroken := true
+            intTrend    := -1
+
+    while array.size(strLines) > i_maxStr
+        line.delete(array.shift(strLines))
+    while array.size(strLbls) > i_maxStr * 2
+        label.delete(array.shift(strLbls))
+
+    // --- C. Minimalist LQ Sweep ---
+    bool bearCand = close < open and (open - close) >= safeAtr * i_bodyATR
+    bool bullCand = close > open and (close - open) >= safeAtr * i_bodyATR
+
+    bool bslHit = bearCand and ((not inAsia and not na(kzAsia.hi) and high > kzAsia.hi and close < kzAsia.hi) or (not inLdn and not na(kzLdn.hi) and high > kzLdn.hi and close < kzLdn.hi) or (not inNYAM and not na(kzNYAM.hi) and high > kzNYAM.hi and close < kzNYAM.hi) or (not na(lastSwgHi) and not swgHiBroken and not swgHiSwept and bar_index > lastSwgHiBar and high > lastSwgHi and close < lastSwgHi))
+    if bslHit
+        swgHiSwept := true
+        if (bar_index - lastBearSwpBar) >= i_coolBar
+            lastBearSwpBar := bar_index
+            condBearSwp    := true
+            if i_showSwp
+                label.new(bar_index, high, "▼ BSL", style=label.style_none, textcolor=#f23645, size=size.tiny, yloc=yloc.abovebar)
+
+    bool sslHit = bullCand and ((not inAsia and not na(kzAsia.lo) and low < kzAsia.lo and close > kzAsia.lo) or (not inLdn and not na(kzLdn.lo) and low < kzLdn.lo and close > kzLdn.lo) or (not inNYAM and not na(kzNYAM.lo) and low < kzNYAM.lo and close > kzNYAM.lo) or (not na(lastSwgLo) and not swgLoBroken and not swgLoSwept and bar_index > lastSwgLoBar and low < lastSwgLo and close > lastSwgLo))
+    if sslHit
+        swgLoSwept := true
+        if (bar_index - lastBullSwpBar) >= i_coolBar
+            lastBullSwpBar := bar_index
+            condBullSwp    := true
+            if i_showSwp
+                label.new(bar_index, low, "▲ SSL", style=label.style_none, textcolor=#089981, size=size.tiny, yloc=yloc.belowbar)
+
+    // --- D. FVG -> Otomatik iFVG (Overlap Filtreli + Dinamik Daraltma) ---
+    int fvgSz = array.size(fvgArr)
+    if fvgSz > 0
+        for idx = fvgSz - 1 to 0
+            FvgZone z = array.get(fvgArr, idx)
+            if z.state == 0
+                if z.isBull and close < z.origBot
+                    if i_showIFV
+                        z.state  := 1
+                        z.isBull := false
+                        z.top    := z.origTop
+                        z.bot    := z.origBot
+                        box.set_left(z.bx, bar_index)
+                        box.set_top(z.bx, z.top)
+                        box.set_bottom(z.bx, z.bot)
+                        box.set_right(z.bx, bar_index + 5)
+                        box.set_bgcolor(z.bx, C_BEAR_IFVG_BG)
+                        box.set_border_color(z.bx, C_BEAR_IFVG_BR)
+                        box.set_border_style(z.bx, line.style_dashed)
+                        box.set_text(z.bx, "Bear iFVG")
+                        box.set_text_valign(z.bx, text.align_bottom)
+                        if not na(z.ceLn)
+                            float midP = (z.top + z.bot) * 0.5
+                            line.set_xy1(z.ceLn, bar_index, midP)
+                            line.set_xy2(z.ceLn, bar_index + 5, midP)
+                            line.set_color(z.ceLn, C_BEAR_IFVG_BR)
+                        condBearIFVG := true
+                    else
+                        box.delete(z.bx)
+                        line.delete(z.ceLn)
+                        array.remove(fvgArr, idx)
+                else if not z.isBull and close > z.origTop
+                    if i_showIFV
+                        z.state  := 1
+                        z.isBull := true
+                        z.top    := z.origTop
+                        z.bot    := z.origBot
+                        box.set_left(z.bx, bar_index)
+                        box.set_top(z.bx, z.top)
+                        box.set_bottom(z.bx, z.bot)
+                        box.set_right(z.bx, bar_index + 5)
+                        box.set_bgcolor(z.bx, C_BULL_IFVG_BG)
+                        box.set_border_color(z.bx, C_BULL_IFVG_BR)
+                        box.set_border_style(z.bx, line.style_dashed)
+                        box.set_text(z.bx, "Bull iFVG")
+                        box.set_text_valign(z.bx, text.align_bottom)
+                        if not na(z.ceLn)
+                            float midP = (z.top + z.bot) * 0.5
+                            line.set_xy1(z.ceLn, bar_index, midP)
+                            line.set_xy2(z.ceLn, bar_index + 5, midP)
+                            line.set_color(z.ceLn, C_BULL_IFVG_BR)
+                        condBullIFVG := true
+                    else
+                        box.delete(z.bx)
+                        line.delete(z.ceLn)
+                        array.remove(fvgArr, idx)
+                else if i_fvgShrk
+                    if z.isBull and low < z.top
+                        z.top := math.max(z.bot, low)
+                        if (z.top - z.bot) < safeAtr * 0.15
+                            box.delete(z.bx)
+                            line.delete(z.ceLn)
+                            array.remove(fvgArr, idx)
+                        else
+                            box.set_top(z.bx, z.top)
+                            if not na(z.ceLn)
+                                float midS = (z.top + z.bot) * 0.5
+                                line.set_y1(z.ceLn, midS)
+                                line.set_y2(z.ceLn, midS)
+                    else if not z.isBull and high > z.bot
+                        z.bot := math.min(z.top, high)
+                        if (z.top - z.bot) < safeAtr * 0.15
+                            box.delete(z.bx)
+                            line.delete(z.ceLn)
+                            array.remove(fvgArr, idx)
+                        else
+                            box.set_bottom(z.bx, z.bot)
+                            if not na(z.ceLn)
+                                float midS2 = (z.top + z.bot) * 0.5
+                                line.set_y1(z.ceLn, midS2)
+                                line.set_y2(z.ceLn, midS2)
+            else if z.state == 1
+                if (z.isBull and close < z.bot) or (not z.isBull and close > z.top)
+                    line.delete(z.ceLn)
+                    if i_hideMit
+                        box.delete(z.bx)
+                    else
+                        box.set_right(z.bx, bar_index)
+                        box.set_bgcolor(z.bx, color.new(color.gray, 94))
+                        box.set_border_color(z.bx, color.new(color.gray, 75))
+                    array.remove(fvgArr, idx)
+
+    if (i_showFVG or i_showIFV) and bar_index >= 3
+        float bullGap = low - high[2]
+        float bearGap = low[2] - high
+        if bullGap > 0 and bullGap >= safeAtr * i_minFvgA and not f_hasOverlap(fvgArr, low, high[2], true)
+            box  fb  = box.new(bar_index - 2, low, bar_index + 5, high[2], border_color=i_showFVG ? C_BULL_FVG_BR : na, border_width=1, bgcolor=i_showFVG ? C_BULL_FVG_BG : na, text=i_showFVG ? "FVG" : "", text_size=size.tiny, text_color=color.new(color.white, 30), text_halign=text.align_right, text_valign=text.align_top)
+            line cln = (i_fvgCE and i_showFVG) ? line.new(bar_index - 2, (low + high[2]) * 0.5, bar_index + 5, (low + high[2]) * 0.5, color=color.new(#089981, 60), style=line.style_dotted, width=1) : na
+            array.push(fvgArr, FvgZone.new(fb, cln, low, high[2], low, high[2], true, 0))
+        else if bearGap > 0 and bearGap >= safeAtr * i_minFvgA and not f_hasOverlap(fvgArr, low[2], high, false)
+            box  fbB  = box.new(bar_index - 2, low[2], bar_index + 5, high, border_color=i_showFVG ? C_BEAR_FVG_BR : na, border_width=1, bgcolor=i_showFVG ? C_BEAR_FVG_BG : na, text=i_showFVG ? "FVG" : "", text_size=size.tiny, text_color=color.new(color.white, 30), text_halign=text.align_right, text_valign=text.align_top)
+            line clnB = (i_fvgCE and i_showFVG) ? line.new(bar_index - 2, (low[2] + high) * 0.5, bar_index + 5, (low[2] + high) * 0.5, color=color.new(#f23645, 60), style=line.style_dotted, width=1) : na
+            array.push(fvgArr, FvgZone.new(fbB, clnB, low[2], high, low[2], high, false, 0))
+
+    while array.size(fvgArr) > i_maxFvg
+        FvgZone oldFvg = array.shift(fvgArr)
+        box.delete(oldFvg.bx)
+        line.delete(oldFvg.ceLn)
+
+    // --- E. Order Block Mitigasyon ---
+    int obSz = array.size(obArr)
+    if obSz > 0
+        for idx = obSz - 1 to 0
+            ObZone ob = array.get(obArr, idx)
+            if (ob.isBull and close < ob.bot) or (not ob.isBull and close > ob.top)
+                if i_hideMit
+                    box.delete(ob.bx)
+                else
+                    box.set_right(ob.bx, bar_index)
+                    box.set_bgcolor(ob.bx, color.new(color.gray, 93))
+                    box.set_border_color(ob.bx, color.new(color.gray, 75))
+                array.remove(obArr, idx)
+
+    while array.size(obArr) > i_maxOB
+        ObZone oldOb = array.shift(obArr)
+        box.delete(oldOb.bx)
+
+    // --- F. AMD / Power of 3 (Manipulasyon -> Dagitim) ---
+    if not inAsia and not na(kzAsia.hi) and not na(kzAsia.lo)
+        if amdPhase == 1 and not amdManipMarked
+            bool hitLow  = low < kzAsia.lo
+            bool hitHigh = high > kzAsia.hi
+            if hitLow and hitHigh
+                if close > open
+                    amdPhase       := 2
+                    amdBias        := 1
+                    amdManipMarked := true
+                    condAmdManip   := true
+                    if i_showAMD
+                        array.push(amdLblHist, label.new(bar_index, low, "M ↓", style=label.style_none, textcolor=#ff9800, size=size.tiny, yloc=yloc.belowbar))
+                else
+                    amdPhase       := 2
+                    amdBias        := -1
+                    amdManipMarked := true
+                    condAmdManip   := true
+                    if i_showAMD
+                        array.push(amdLblHist, label.new(bar_index, high, "M ↑", style=label.style_none, textcolor=#ff9800, size=size.tiny, yloc=yloc.abovebar))
+            else if hitLow
+                amdPhase       := 2
+                amdBias        := 1
+                amdManipMarked := true
+                condAmdManip   := true
+                if i_showAMD
+                    array.push(amdLblHist, label.new(bar_index, low, "M ↓", style=label.style_none, textcolor=#ff9800, size=size.tiny, yloc=yloc.belowbar))
+            else if hitHigh
+                amdPhase       := 2
+                amdBias        := -1
+                amdManipMarked := true
+                condAmdManip   := true
+                if i_showAMD
+                    array.push(amdLblHist, label.new(bar_index, high, "M ↑", style=label.style_none, textcolor=#ff9800, size=size.tiny, yloc=yloc.abovebar))
+
+        if amdPhase == 2 and not amdDistMarked
+            float asiaMid = (kzAsia.hi + kzAsia.lo) * 0.5
+            float asiaRng = kzAsia.hi - kzAsia.lo
+            if amdBias == 1 and (close > asiaMid or (intTrend == 1 and close > kzAsia.lo and close > open) or condBullIFVG)
+                amdPhase        := 3
+                amdDistMarked   := true
+                condAmdDistBull := true
+                amdTargetPx     := close < kzAsia.hi ? kzAsia.hi : (kzAsia.hi + asiaRng * 0.5)
+                if i_showAMD
+                    array.push(amdLblHist, label.new(bar_index, low, "▶ D", style=label.style_none, textcolor=#00e676, size=size.small, yloc=yloc.belowbar))
+                if i_showAmdT
+                    line.delete(amdTgtLn)
+                    label.delete(amdTgtLb)
+                    amdTgtLn := line.new(bar_index, amdTargetPx, bar_index + 8, amdTargetPx, color=#00e676, style=line.style_dotted, width=1)
+                    amdTgtLb := label.new(bar_index + 8, amdTargetPx, "D Hedef", style=label.style_none, textcolor=#00e676, size=size.tiny, yloc=yloc.price)
+            else if amdBias == -1 and (close < asiaMid or (intTrend == -1 and close < kzAsia.hi and close < open) or condBearIFVG)
+                amdPhase        := 3
+                amdDistMarked   := true
+                condAmdDistBear := true
+                amdTargetPx     := close > kzAsia.lo ? kzAsia.lo : (kzAsia.lo - asiaRng * 0.5)
+                if i_showAMD
+                    array.push(amdLblHist, label.new(bar_index, high, "▶ D", style=label.style_none, textcolor=#ff5252, size=size.small, yloc=yloc.abovebar))
+                if i_showAmdT
+                    line.delete(amdTgtLn)
+                    label.delete(amdTgtLb)
+                    amdTgtLn := line.new(bar_index, amdTargetPx, bar_index + 8, amdTargetPx, color=#ff5252, style=line.style_dotted, width=1)
+                    amdTgtLb := label.new(bar_index + 8, amdTargetPx, "D Hedef", style=label.style_none, textcolor=#ff5252, size=size.tiny, yloc=yloc.price)
+
+    while array.size(amdLblHist) > i_kzDays * 3
+        label.delete(array.shift(amdLblHist))
+
+if i_showAmdT and not na(amdTgtLn)
+    line.set_x2(amdTgtLn, bar_index + 8)
+    label.set_x(amdTgtLb, bar_index + 8)
+
+// Aktif FVG ve OB Kutularini Kademeli Olarak Saga Uzat (Etiket Cakismasi Olmaz)
+int curFvgSz = array.size(fvgArr)
+if curFvgSz > 0
+    for idx = 0 to curFvgSz - 1
+        FvgZone fz = array.get(fvgArr, idx)
+        box.set_right(fz.bx, bar_index + 5)
+        if not na(fz.ceLn)
+            line.set_x2(fz.ceLn, bar_index + 5)
+
+int curObSz = array.size(obArr)
+if curObSz > 0
+    for idx = 0 to curObSz - 1
+        box.set_right(array.get(obArr, idx).bx, bar_index + 11)
+
+// ============================================================================
+// 8. SAG UST ICT ISTATISTIK & SMC TABLOSU
+// ============================================================================
+var table ictTbl = table.new(position.top_right, 4, 10, bgcolor=color.new(#0f131a, 10), border_color=color.new(color.gray, 60), border_width=1, frame_color=color.new(color.gray, 45), frame_width=1)
+
+f_pctStr(int num, int den) =>
+    den > 0 ? str.tostring(math.round(100.0 * num / den)) + "%" : "0%"
+
+f_tblRow(table tb, int r, string name, color badgeCol, float rng, int hiCnt, int loCnt, int tot) =>
+    table.cell(tb, 0, r, name, text_color=color.white, text_size=size.tiny, bgcolor=color.new(badgeCol, 25))
+    table.cell(tb, 1, r, na(rng) ? "-" : str.tostring(rng, format.mintick), text_color=color.silver, text_size=size.tiny)
+    table.cell(tb, 2, r, f_pctStr(hiCnt, tot), text_color=color.silver, text_size=size.tiny)
+    table.cell(tb, 3, r, f_pctStr(loCnt, tot), text_color=color.silver, text_size=size.tiny)
+
+if i_showUI and barstate.islast
+    table.cell(ictTbl, 0, 0, "",      text_color=color.white, text_size=size.tiny, bgcolor=color.new(#1c212d, 0))
+    table.cell(ictTbl, 1, 0, "Range", text_color=color.silver, text_size=size.tiny, bgcolor=color.new(#1c212d, 0))
+    table.cell(ictTbl, 2, 0, "High",  text_color=color.silver, text_size=size.tiny, bgcolor=color.new(#1c212d, 0))
+    table.cell(ictTbl, 3, 0, "Low",   text_color=color.silver, text_size=size.tiny, bgcolor=color.new(#1c212d, 0))
+
+    f_tblRow(ictTbl, 1, "ASIA", i_cAsia, kzAsia.lastRng, kzAsia.hiSwpCnt, kzAsia.loSwpCnt, kzAsia.totSess)
+    f_tblRow(ictTbl, 2, "LNDN", i_cLdn,  kzLdn.lastRng,  kzLdn.hiSwpCnt,  kzLdn.loSwpCnt,  kzLdn.totSess)
+    f_tblRow(ictTbl, 3, "NYAM", i_cNYAM, kzNYAM.lastRng, kzNYAM.hiSwpCnt, kzNYAM.loSwpCnt, kzNYAM.totSess)
+    f_tblRow(ictTbl, 4, "NYPM", i_cNYPM, kzNYPM.lastRng, kzNYPM.hiSwpCnt, kzNYPM.loSwpCnt, kzNYPM.totSess)
+
+    f_tblRow(ictTbl, 5, "PD", #2962ff, na(pdh) ? na : (pdh - pdl), pdHiCnt, pdLoCnt, pdTot)
+    f_tblRow(ictTbl, 6, "PW", #089981, na(pwh) ? na : (pwh - pwl), pwHiCnt, pwLoCnt, pwTot)
+    f_tblRow(ictTbl, 7, "PM", #f23645, na(pmh) ? na : (pmh - pml), pmHiCnt, pmLoCnt, pmTot)
+
+    string sTxt = swgTrend == 1 ? "BULL" : swgTrend == -1 ? "BEAR" : "NOTR"
+    string iTxt = intTrend == 1 ? "BULL" : intTrend == -1 ? "BEAR" : "NOTR"
+    color  sCol = swgTrend == 1 ? #089981 : swgTrend == -1 ? #f23645 : color.silver
+    color  iCol = intTrend == 1 ? #089981 : intTrend == -1 ? #f23645 : color.silver
+    table.cell(ictTbl, 0, 8, "SMC", text_color=color.white, text_size=size.tiny, bgcolor=color.new(#1c212d, 0))
+    table.cell(ictTbl, 1, 8, "Sw:" + sTxt, text_color=sCol, text_size=size.tiny)
+    table.cell(ictTbl, 2, 8, "In:" + iTxt, text_color=iCol, text_size=size.tiny)
+    table.cell(ictTbl, 3, 8, str.tostring(curFvgSz) + "/" + str.tostring(curObSz), text_color=color.aqua, text_size=size.tiny)
+
+    string amdTxt = amdPhase == 1 ? "A · Konsol" : amdPhase == 2 ? (amdBias == 1 ? "M · Tuzak ↓" : "M · Tuzak ↑") : amdPhase == 3 ? (amdBias == 1 ? "D · Long ↑" : "D · Short ↓") : "Bekliyor"
+    string amdDir = amdBias == 1 ? "BULL" : amdBias == -1 ? "BEAR" : "-"
+    color  amdCol = amdPhase == 1 ? i_cAsia : amdPhase == 2 ? #ff9800 : amdPhase == 3 ? (amdBias == 1 ? #00e676 : #ff5252) : color.silver
+    table.cell(ictTbl, 0, 9, "AMD", text_color=color.white, text_size=size.tiny, bgcolor=color.new(#1c212d, 0))
+    table.cell(ictTbl, 1, 9, amdTxt, text_color=amdCol, text_size=size.tiny)
+    table.cell(ictTbl, 2, 9, amdDir, text_color=amdCol, text_size=size.tiny)
+    table.cell(ictTbl, 3, 9, na(amdTargetPx) ? "-" : str.tostring(amdTargetPx, format.mintick), text_color=amdCol, text_size=size.tiny)
+
+// ============================================================================
+// 9. ALARMLAR
+// ============================================================================
+alertcondition(condBullSwp,     "Bullish SSL Sweep",       "{{ticker}} {{interval}} - SSL Liquidity Sweep!")
+alertcondition(condBearSwp,     "Bearish BSL Sweep",       "{{ticker}} {{interval}} - BSL Liquidity Sweep!")
+alertcondition(condBullIFVG,    "Bullish iFVG",            "{{ticker}} {{interval}} - Bullish iFVG aktif!")
+alertcondition(condBearIFVG,    "Bearish iFVG",            "{{ticker}} {{interval}} - Bearish iFVG aktif!")
+alertcondition(condBullOB,      "Bullish BOS/CHoCH + OB",  "{{ticker}} {{interval}} - Bullish Yapi Kirilimi & OB!")
+alertcondition(condBearOB,      "Bearish BOS/CHoCH + OB",  "{{ticker}} {{interval}} - Bearish Yapi Kirilimi & OB!")
+alertcondition(condAmdManip,    "AMD Manipulasyon (Judas)", "{{ticker}} {{interval}} - Asya likiditesi supuruldu (M Fazi)!")
+alertcondition(condAmdDistBull, "AMD Dagitim Onayi (Long)", "{{ticker}} {{interval}} - Bullish Dagitim (D Fazi) basladi!")
+alertcondition(condAmdDistBear, "AMD Dagitim Onayi (Short)","{{ticker}} {{interval}} - Bearish Dagitim (D Fazi) basladi!")

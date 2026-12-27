@@ -1,0 +1,1015 @@
+// Tarih / Saat: 2026-12-18 16:28 (+03:00)
+
+//@version=6
+indicator("ICT NQ / SPX Cash Open ORB + SMT Pro [V11]", "NQ ORB V11", true, max_labels_count = 160, max_lines_count = 160, max_boxes_count = 100)
+
+// ── Helpers & Theme ──────────────────────────────────────────────────────────────────────────────
+var color HUD_BG     = color.new(#131722, 16)
+var color HUD_HDR_BG = color.new(#1e222d, 12)
+var color HUD_BORDER = color.new(#363a45, 50)
+var color HUD_MUTED  = color.new(#9598a1, 0)
+var string TZ_NY     = "America/New_York"
+
+get_table_pos(string s) => s == "Top Left" ? position.top_left : s == "Top Right" ? position.top_right : s == "Bottom Left" ? position.bottom_left : s == "Middle Right" ? position.middle_right : position.bottom_right
+get_size(string s) => s == "Auto" ? size.auto : s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
+
+// ── Inputs (USTEC / NQ100 & SPX500) ──────────────────────────────────────────────────────────────
+var string g_ORB = "1. NY Cash Open ORB & Judas Motoru (V11)"
+orb_sys_mode     = input.string("Hibrit (ORB + Judas Flip · A1b)", "ORB Çalışma Modu", options = ["Hibrit (ORB + Judas Flip · A1b)", "Standart (V9.7)", "Savunmacı (10:15 NY / 2-Bar)", "Judas Flip (Sadece A1b)"], group = g_ORB, tooltip = "Hibrit: İlk kırılım 4H ters veya Retest INVALID/EXPIRED olduğunda <=10:30/11:00 NY içinde karşı ORB kenarında Q60 + Retest Judas Flip kurar.")
+def_sub_mode     = input.string("10:15 NY (D1b)", "Savunmacı Alt Kural (Savunmacı Modda)", options = ["10:15 NY (D1b)", "10:00 NY (D1a)", "2-Bar Kabul (D2b)"], group = g_ORB)
+judas_win_str    = input.string("10:30 NY (Düşük DD · HYB1)", "Judas Flip Penceresi", options = ["10:30 NY (Düşük DD · HYB1)", "11:00 NY (Max Kâr · HYB2)"], group = g_ORB)
+orb_mode         = input.string("ORB15 (09:30–09:45 NY)", "ORB Aralığı", options = ["ORB15 (09:30–09:45 NY)", "ORB30 (09:30–10:00 NY)"], group = g_ORB)
+orb_win_end      = input.string("12:00 NY", "Tetik Penceresi Bitişi", options = ["12:00 NY", "12:30 NY"], group = g_ORB)
+orb_min_pct_filt = input.float(0.15, "Min ORB Aralığı (% · D3 · 0=Kapalı)", minval = 0.0, maxval = 0.50, step = 0.05, group = g_ORB, tooltip = "V10 D3_ORBPCT_015 ADOPT: ORB15 aralığı bu yüzdeden darsa Seek & Destroy gününü pas geçer.")
+orb_entry_mode   = input.string("Retest Limit (ORB / FVG)", "Giriş Tipi", options = ["Retest Limit (ORB / FVG)", "Break Close"], group = g_ORB)
+orb_retest_depth = input.string("Kenar (V10 · Max Kâr)", "Retest Derinliği & SL Mimarisi (V11)", options = ["Kenar (V10 · Max Kâr)", "SH1a · %35 Derin + ORB Dışı SL (Prop)", "SH1b · %50 Derin + ORB Dışı SL"], group = g_ORB, tooltip = "Kenar (V10): +$7,967 ECN / +$12,661 Low. SH1a %35 + ORB Dışı SL (+0.10*ATR) + 2R kilit: MaxDD %10.73 ECN / %7.95 Low (5/5 yıl pozitif Prop opsiyonu).")
+orb_use_htf    = input.bool(true, "4H No-Counter Filtresi", group = g_ORB)
+htf_tf         = input.timeframe("240", "HTF Bias Timeframe", group = g_ORB)
+orb_use_m1a    = input.bool(true, "Kırılım Kapanış Kalitesi (Anti-Fitil · M1a)", group = g_ORB, inline = "M1A")
+orb_min_q      = input.float(0.60, "", minval = 0.50, maxval = 0.85, step = 0.05, group = g_ORB, inline = "M1A")
+orb_min_sl_atr = input.float(1.0, "Min SL (x ATR) / Min %", minval = 0.2, maxval = 3.0, step = 0.1, inline = "OSL", group = g_ORB)
+orb_min_sl_pct = input.float(0.35, "", minval = 0.10, maxval = 1.50, step = 0.05, inline = "OSL", group = g_ORB)
+orb_max_sl_pct = input.float(1.50, "Max Yapısal SL (%)", minval = 0.30, maxval = 5.0, step = 0.1, group = g_ORB)
+
+var string g_PLAN = "2. V11 Trade Plan, 3R–4R Uzatma & EOD"
+plan_enable    = input.bool(true, "Show ORB Trade Plan (Entry / SL / Targets)", group = g_PLAN)
+plan_pad_bars  = input.int(6, "Forward Projection Pad (Bars)", minval = 2, maxval = 30, group = g_PLAN)
+orb_plan_tier    = input.string("T2 %65 + ORB %50 (Çift Sade Plan)", "Trade Plan Modu (T2 / ORB %50)", options = ["T2 %65 + ORB %50 (Çift Sade Plan)", "Sadece T2 · Dar Stop (%65 / %75)", "Sadece ORB %50 (Orta Nokta SL)", "Sadece T1 · Standart (%100 SL)"], group = g_PLAN, tooltip = "Çift Sade Plan: Sağda T2 %65 (V11 +1.5R Kilitli 3R), solda kesikli ORB %50 orta nokta planı (3R) birlikte görünür.")
+t2_sl_mult       = input.float(0.65, "T2 Stop Oranı (0.65=%65 · 0.75=%75)", minval = 0.40, maxval = 0.90, step = 0.05, group = g_PLAN)
+orb50_min_sl_pct = input.float(0.10, "ORB %50 Min SL Tabanı (%)", minval = 0.05, maxval = 0.50, step = 0.05, group = g_PLAN)
+t2_ext_mode      = input.string("2R -> +1.5R Kilit · 3.0R ★ (V11 ADOPT)", "Plan A (T2) Hedef & Kâr Kilidi (V11)", options = ["2R -> +1.5R Kilit · 3.0R ★ (V11 ADOPT)", "2R -> +1.5R Kilit · 4.0R ★ (V11 ADOPT)", "Sabit 2.0R (V10)", "4.0R Merdiven (2R->+1R · 3R->+2R)"], group = g_PLAN, tooltip = "V11 Backtest: 2R temasında SL'i +1.5R'a kilitleyip 3.0R'a uzatmak T2 %65 ECN kârını $6,431 -> $7,967 ve LowCost'u $10,761 -> $12,661 seviyesine çıkarır (5/5 yıl pozitif).")
+orb50_ext_mode   = input.string("2R -> +1.5R Kilit · 3.0R ★ (V11 ADOPT)", "Plan B (ORB %50) Uzatma Modu (V11)", options = ["2R -> +1.5R Kilit · 3.0R ★ (V11 ADOPT)", "3.0R Sabit (V11 ADOPT)", "2.0R Sabit (V10)", "4.0R Merdiven (2R->+1R · 3R->+2R)"], group = g_PLAN, tooltip = "V11 ORB %50 Backtest: 2R->+1.5R Kilit · 3R ECN'de +$1,152 ($3,793) ve LowCost'ta +$1,281 ($7,498) kazanç sağlar; 3.0R Sabit +%44 kâr verir.")
+orb_lim_bars     = input.int(12, "Retest Limit Geçerlilik (Bar)", minval = 4, maxval = 40, group = g_PLAN)
+orb_freeze_tp1   = input.bool(false, "TP1 (1.5R) Vurunca Planı Kapat", group = g_PLAN)
+orb_tp1_rr       = input.float(1.5, "TP1 Referans R (ECN)", minval = 1.0, maxval = 4.0, step = 0.25, group = g_PLAN)
+orb_use_be       = input.bool(false, "Erken BE Aktif (SL -> Giriş at R)", inline = "OBE", group = g_PLAN)
+orb_be_rr        = input.float(1.0, "", minval = 0.5, maxval = 2.5, step = 0.1, inline = "OBE", group = g_PLAN)
+orb_eod_close    = input.bool(true, "Gün Sonu Zorunlu Kapatma (16:00 NY EOD)", group = g_PLAN)
+plan_risk_pct    = input.float(0.5, "Önerilen Prop Risk (%) Etiketi", minval = 0.1, maxval = 5.0, step = 0.1, group = g_PLAN)
+alert_dyn_enable = input.bool(true, "Dinamik alert() Bildirimi (Telegram / E-posta)", group = g_PLAN)
+
+var string g_CONFL = "3. NQ ↔ SPX SMT, Likidite & Görseller"
+smt_enable       = input.bool(true, "Enable NQ ↔ SPX SMT Divergence", group = g_CONFL)
+spx_orb_smt_mode = input.string("Uyarı (HUD + Alert)", "SPX ORB-SMT Koruması (0 Ek Security)", options = ["Uyarı (HUD + Alert)", "SMT Trap Blokla", "Kapalı"], group = g_CONFL)
+liq_req_opp_swp  = input.bool(false, "Ters Likidite Süpürmesi Zorunlu (L1b Prop)", group = g_CONFL)
+smt_sym_in       = input.string("AUTO", "SMT Pair Override (AUTO: NQ↔SPX500)", group = g_CONFL)
+smt_piv_len      = input.int(3, "SMT Pivot / Tol Bars", minval = 2, maxval = 8, inline = "SMP", group = g_CONFL)
+smt_tol_bars     = input.int(2, "", minval = 0, maxval = 6, inline = "SMP", group = g_CONFL)
+show_orb_box     = input.bool(true, "Show Daily ORB Range Box (Last 3 Days)", group = g_CONFL)
+show_cash_bg     = input.bool(true, "Show NY Cash Open Session Box (09:30–12:30)", group = g_CONFL)
+show_pdhl        = input.bool(true, "Show PDH / PDL & PD 50% (EQ)", group = g_CONFL)
+show_pdhl_swp    = input.bool(true, "Show ⚡ PDH / PDL Fitil Sweep (W1)", group = g_CONFL)
+
+var string g_HUD = "4. Index HUD & Renkli Fiyat Paneli"
+hud_enable       = input.bool(true, "Show Index ORB + SMT HUD", group = g_HUD)
+hud_loc          = get_table_pos(input.string("Bottom Right", "HUD Pos / Size", options = ["Bottom Right", "Bottom Left", "Top Right", "Top Left", "Middle Right"], inline = "HLP", group = g_HUD))
+hud_size         = get_size(input.string("Tiny", "", options = ["Auto", "Tiny", "Small", "Normal"], inline = "HLP", group = g_HUD))
+show_price_panel = input.bool(true, "Show Renkli Aktif Fiyat Paneli", group = g_HUD)
+price_loc        = get_table_pos(input.string("Top Right", "Fiyat Panel Pos / Size", options = ["Top Right", "Middle Right", "Top Left", "Bottom Left", "Bottom Right"], inline = "PLP", group = g_HUD))
+price_size       = get_size(input.string("Small", "", options = ["Auto", "Tiny", "Small", "Normal"], inline = "PLP", group = g_HUD))
+
+var string g_LOT = "5. Position Sizing / MT5 Lot"
+lot_balance  = input.float(10000.0, "Hesap Bakiyesi ($)", minval = 100.0, step = 1000.0, group = g_LOT, tooltip = "Prop veya canlı hesap bakiyesi (5K, 10K, 25K, 50K, 100K, 200K veya güncel equity).")
+lot_risk_pct = input.float(0.50, "İşlem Riski (%)", minval = 0.05, maxval = 5.0, step = 0.05, group = g_LOT)
+lot_contract = input.float(1.0, "Kontrat Boyutu (1 Lot = $/Puan)", minval = 0.1, step = 1.0, group = g_LOT, tooltip = "FTMO US100.cash için 1 (1 lot = $1/puan); farklı brokerlar için 10 veya 20 girilebilir.")
+lot_step     = input.float(0.01, "Min Lot / Adım (Broker Volume Step)", minval = 0.01, step = 0.01, group = g_LOT)
+
+calc_lot(float entryPx, float slPx) =>
+    float riskUsd       = lot_balance * (lot_risk_pct * 0.01)
+    float slDist        = not na(entryPx) and not na(slPx) ? math.abs(entryPx - slPx) : 0.0
+    float rawLot        = slDist > 0 and lot_contract > 0 ? riskUsd / (slDist * lot_contract) : 0.0
+    float safeLot       = lot_step > 0 ? math.floor(rawLot / lot_step) * lot_step : 0.0
+    float actualRiskUsd = safeLot * slDist * lot_contract
+    [safeLot, actualRiskUsd]
+
+fmt_lot_hud(float sLot, float actUsd) =>
+    sLot < lot_step ? "⚠ <Min Lot" : (str.tostring(sLot, "0.00") + " Lot ($" + str.tostring(actUsd, "#,##0.00") + ")")
+
+fmt_lot_alert(float sLot, float actUsd) =>
+    string balStr = str.tostring(lot_balance, "#,##0")
+    string pctStr = str.tostring(lot_risk_pct, "#.##")
+    sLot < lot_step ? ("⚠ <Min Lot (Risk: %" + pctStr + " · Bakiye: $" + balStr + ")") : (str.tostring(sLot, "0.00") + " Lot (Risk: $" + str.tostring(actUsd, "#,##0.00") + " / %" + pctStr + " · Bakiye: $" + balStr + ")")
+
+// ── 3 Security Calls Only (Zero Lookahead · NQ ↔ SPX500 Auto Pair) ───────────────────────────────
+string _tkr          = str.upper(syminfo.ticker)
+string smt_auto_sym  = (str.contains(_tkr, "NAS") or str.contains(_tkr, "USTEC") or str.contains(_tkr, "NSX") or str.contains(_tkr, "NQ")) ? "FOREXCOM:SPX500" : (str.contains(_tkr, "SPX") or str.contains(_tkr, "US500") or str.contains(_tkr, "ES")) ? "FOREXCOM:NSXUSD" : "FOREXCOM:SPX500"
+string smt_sym_used  = smt_sym_in == "AUTO" or str.length(str.trim(smt_sym_in)) == 0 ? smt_auto_sym : str.trim(smt_sym_in)
+string smt_short_lbl = str.contains(smt_sym_used, ":") ? array.get(str.split(smt_sym_used, ":"), 1) : smt_sym_used
+string smt_req_sym   = smt_enable ? smt_sym_used : syminfo.tickerid
+
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[htfC, htfE20, htfE50] = request.security(syminfo.tickerid, htf_tf, [close[1], ta.ema(close, 20)[1], ta.ema(close, 50)[1]], lookahead = barmerge.lookahead_on)
+[smt_corrH, smt_corrL] = request.security(smt_req_sym, timeframe.period, [high, low], lookahead = barmerge.lookahead_off)
+
+// ── Unconditional Core Series ────────────────────────────────────────────────────────────────────
+float safeAtr    = math.max(nz(ta.atr(14), high - low), syminfo.mintick)
+float atr_sma100 = ta.sma(safeAtr, 100)
+float vol_ratio  = not na(atr_sma100) and atr_sma100 > 0 ? safeAtr / atr_sma100 : 1.0
+float smt_ph     = ta.pivothigh(high, smt_piv_len, smt_piv_len)
+float smt_pl     = ta.pivotlow(low, smt_piv_len, smt_piv_len)
+
+int  nyHm       = hour(time, TZ_NY) * 60 + minute(time, TZ_NY)
+int  nyDow      = dayofweek(time, TZ_NY)
+int  nyDate     = year(time, TZ_NY) * 10000 + month(time, TZ_NY) * 100 + dayofmonth(time, TZ_NY)
+bool isWkday    = nyDow != dayofweek.saturday and nyDow != dayofweek.sunday
+bool isNewDay   = nyDate != nz(nyDate[1], nyDate)
+var int dayStartBar = 0
+if isNewDay
+    dayStartBar := bar_index
+bool inCalcWin  = (last_bar_index - bar_index) <= 1200
+bool recentDraw = (last_bar_index - bar_index) <= 800
+bool recentPlan = (last_bar_index - bar_index) <= 600
+bool isTf15     = timeframe.period == "15"
+
+int  orbEndHm    = orb_mode == "ORB15 (09:30–09:45 NY)" ? 585 : 600
+int  orbTrdEndHm = orb_win_end == "12:00 NY" ? 720 : 750
+int  judasEndHm  = judas_win_str == "10:30 NY (Düşük DD · HYB1)" ? 630 : 660
+bool isDefMode   = orb_sys_mode == "Savunmacı (10:15 NY / 2-Bar)"
+bool isJudasMode = orb_sys_mode == "Judas Flip (Sadece A1b)"
+bool isHybMode   = orb_sys_mode == "Hibrit (ORB + Judas Flip · A1b)"
+int  defStartHm  = isDefMode ? (def_sub_mode == "10:15 NY (D1b)" ? 615 : def_sub_mode == "10:00 NY (D1a)" ? 600 : orbEndHm) : orbEndHm
+bool inOrbBuild  = isWkday and nyHm >= 570 and nyHm < orbEndHm
+bool inTrdWin    = isWkday and nyHm >= orbEndHm and nyHm < orbTrdEndHm
+bool inCashSess  = isWkday and nyHm >= 570 and nyHm < 750
+bool inLonSess   = isWkday and nyHm >= 120 and nyHm < 300
+bool inPmSess    = isWkday and nyHm >= 480 and nyHm < 570
+
+getExtRr(string mStr) => mStr == "2.0R Sabit (V10)" or mStr == "Sabit 2.0R (V10)" ? 2.0 : (str.contains(mStr, "4.0R") ? 4.0 : 3.0)
+getLockMode(string mStr) => str.contains(mStr, "Merdiven") ? 2 : str.contains(mStr, "+1.5R Kilit") ? 1 : 0
+
+float t2Tp2Rr   = getExtRr(t2_ext_mode)
+int   t2LkMode  = getLockMode(t2_ext_mode)
+float p50Tp2Rr  = getExtRr(orb50_ext_mode)
+int   p50LkMode = getLockMode(orb50_ext_mode)
+
+// ── Daily ORB State & Cash Open Background ───────────────────────────────────────────────────────
+var int   curNyDay     = -1
+var float orbHi        = na
+var float orbLo        = na
+var float spxOrbHi     = na
+var float spxOrbLo     = na
+var bool  orbFiredDay  = false
+var bool  orbFillToday = false
+var bool  judasFiredDay = false
+var int   firstBrkDir  = 0
+var int   accCnt       = 0
+var int   accDir       = 0
+var float nyMidOpen    = na
+var float lonAccHi     = na
+var float lonAccLo     = na
+var float lonHi        = na
+var float lonLo        = na
+var float pmAccHi      = na
+var float pmAccLo      = na
+var float pmHi         = na
+var float pmLo         = na
+var bool  swpLonHi     = false
+var bool  swpLonLo     = false
+var bool  swpPmHi      = false
+var bool  swpPmLo      = false
+var bool  swpMidUp     = false
+var bool  swpMidDn     = false
+var bool  swpPdh       = false
+var bool  swpPdl       = false
+var box   curOrbBox    = na
+var array<box> orbHist = array.new<box>()
+var box   curCashBox   = na
+var array<box> cashHist = array.new<box>()
+
+if inCalcWin
+    if nyDate != curNyDay
+        curNyDay      := nyDate
+        orbHi         := na
+        orbLo         := na
+        spxOrbHi      := na
+        spxOrbLo      := na
+        orbFiredDay   := false
+        orbFillToday  := false
+        judasFiredDay := false
+        firstBrkDir   := 0
+        accCnt        := 0
+        accDir        := 0
+        nyMidOpen     := open
+        lonAccHi      := na
+        lonAccLo      := na
+        lonHi         := na
+        lonLo         := na
+        pmAccHi       := na
+        pmAccLo       := na
+        pmHi          := na
+        pmLo          := na
+        swpLonHi      := false
+        swpLonLo      := false
+        swpPmHi       := false
+        swpPmLo       := false
+        swpMidUp      := false
+        swpMidDn      := false
+        swpPdh        := false
+        swpPdl        := false
+        curOrbBox     := na
+        curCashBox    := na
+
+    if inLonSess
+        lonAccHi := na(lonAccHi) ? high : math.max(lonAccHi, high)
+        lonAccLo := na(lonAccLo) ? low  : math.min(lonAccLo, low)
+    else if nyHm >= 300 and not na(lonAccHi)
+        lonHi := lonAccHi
+        lonLo := lonAccLo
+
+    if inPmSess
+        pmAccHi := na(pmAccHi) ? high : math.max(pmAccHi, high)
+        pmAccLo := na(pmAccLo) ? low  : math.min(pmAccLo, low)
+    else if nyHm >= 570 and not na(pmAccHi)
+        pmHi := pmAccHi
+        pmLo := pmAccLo
+
+    if inOrbBuild
+        orbHi := na(orbHi) ? high : math.max(orbHi, high)
+        orbLo := na(orbLo) ? low  : math.min(orbLo, low)
+        if smt_enable and not na(smt_corrH) and not na(smt_corrL)
+            spxOrbHi := na(spxOrbHi) ? smt_corrH : math.max(spxOrbHi, smt_corrH)
+            spxOrbLo := na(spxOrbLo) ? smt_corrL : math.min(spxOrbLo, smt_corrL)
+        if show_orb_box and recentDraw
+            if na(curOrbBox)
+                curOrbBox := box.new(bar_index, orbHi, bar_index + 1, orbLo, border_color = color.new(#2962ff, 35), border_width = 1, bgcolor = color.new(#2962ff, 88), text = orb_mode == "ORB15 (09:30–09:45 NY)" ? "ORB15" : "ORB30", text_color = color.new(#2962ff, 20), text_size = size.tiny, text_halign = text.align_right)
+                array.push(orbHist, curOrbBox)
+            else
+                box.set_top(curOrbBox, orbHi)
+                box.set_bottom(curOrbBox, orbLo)
+                box.set_right(curOrbBox, bar_index + 1)
+    else if not na(curOrbBox) and inTrdWin
+        box.set_right(curOrbBox, bar_index + 1)
+
+    if show_cash_bg and recentDraw
+        if inCashSess
+            if na(curCashBox)
+                curCashBox := box.new(bar_index, high, bar_index + 1, low, border_color = color.new(#089981, 82), border_width = 1, bgcolor = color.new(#089981, 94))
+                array.push(cashHist, curCashBox)
+            else
+                box.set_top(curCashBox, math.max(box.get_top(curCashBox), high))
+                box.set_bottom(curCashBox, math.min(box.get_bottom(curCashBox), low))
+                box.set_right(curCashBox, bar_index + 1)
+
+    while array.size(orbHist) > 3
+        box.delete(array.shift(orbHist))
+    while array.size(cashHist) > 2
+        box.delete(array.shift(cashHist))
+
+// ── PDH / PDL / PD 50% & W1 Wick Sweep Visuals ───────────────────────────────────────────────────
+pdhl_upd(line ln, label lb, int x1, int x2, float y, string txt) =>
+    line.set_xy1(ln, x1, y)
+    line.set_xy2(ln, x2, y)
+    label.set_xy(lb, x2, y)
+    label.set_text(lb, txt)
+
+if show_pdhl and barstate.islast and not na(pdh) and not na(pdl)
+    float pdMidVis = (pdh + pdl) * 0.5
+    var line  pdhLine   = line.new(bar_index - 10, pdh, bar_index + 6, pdh, color = color.new(#9598a1, 45), style = line.style_dotted, width = 1)
+    var line  pdlLine   = line.new(bar_index - 10, pdl, bar_index + 6, pdl, color = color.new(#9598a1, 45), style = line.style_dotted, width = 1)
+    var line  pdMidLine = line.new(bar_index - 10, pdMidVis, bar_index + 6, pdMidVis, color = color.new(#ffb74d, 55), style = line.style_dotted, width = 1)
+    var label pdhLbl    = label.new(bar_index + 6, pdh, "PDH", style = label.style_none, textcolor = #9598a1, size = size.tiny)
+    var label pdlLbl    = label.new(bar_index + 6, pdl, "PDL", style = label.style_none, textcolor = #9598a1, size = size.tiny)
+    var label pdMidLbl  = label.new(bar_index + 6, pdMidVis, "PD 50%", style = label.style_none, textcolor = color.new(#ffb74d, 25), size = size.tiny)
+    int xL = math.max(0, dayStartBar)
+    int xR = bar_index + 6
+    pdhl_upd(pdhLine, pdhLbl, xL, xR, pdh, "PDH " + str.tostring(pdh, format.mintick))
+    pdhl_upd(pdlLine, pdlLbl, xL, xR, pdl, "PDL " + str.tostring(pdl, format.mintick))
+    pdhl_upd(pdMidLine, pdMidLbl, xL, xR, pdMidVis, "PD 50% " + str.tostring(pdMidVis, format.mintick))
+
+var array<label> pdhlSwpLbls = array.new<label>()
+bool alertPdhlSwp = false
+
+if inCalcWin and barstate.isconfirmed
+    bool bullPdhlHit = not na(pdl) and low < pdl and close > pdl
+    bool bearPdhlHit = not na(pdh) and high > pdh and close < pdh
+    if bullPdhlHit or bearPdhlHit
+        alertPdhlSwp := true
+    if show_pdhl_swp and recentDraw
+        if bullPdhlHit
+            array.push(pdhlSwpLbls, label.new(bar_index, low, "⚡ PDL SWEEP ▲", style = label.style_none, textcolor = #00e676, size = size.tiny, yloc = yloc.belowbar))
+        if bearPdhlHit
+            array.push(pdhlSwpLbls, label.new(bar_index, high, "⚡ PDH SWEEP ▼", style = label.style_none, textcolor = #ff5252, size = size.tiny, yloc = yloc.abovebar))
+        while array.size(pdhlSwpLbls) > 6
+            label.delete(array.shift(pdhlSwpLbls))
+
+// ── Zero-Repaint NQ ↔ SPX SMT Divergence ─────────────────────────────────────────────────────────
+var array<float> smtSt  = array.new<float>(4, na)
+var array<int>   smtBar = array.new<int>(2, -999)
+var int          smt_lastDir = 0
+var int          smt_lastBar = -999
+var array<line>  smt_lines   = array.new<line>()
+var array<label> smt_lbls    = array.new<label>()
+bool smt_condBull = false
+bool smt_condBear = false
+
+smt_eval(bool isHigh, float piv, float corrSer, int kStart, int kEnd, bool winOk, bool allowDraw, bool isEnabled) =>
+    bool fired = false
+    int  pivB  = bar_index - smt_piv_len
+    if isEnabled and not na(piv)
+        int   pIdx    = isHigh ? 0 : 1
+        int   cIdx    = isHigh ? 2 : 3
+        float prevPiv = array.get(smtSt, pIdx)
+        float prevCor = array.get(smtSt, cIdx)
+        int   prevB   = array.get(smtBar, pIdx)
+        float corrExt = na
+        for k = kStart to kEnd
+            float ck = corrSer[k]
+            if not na(ck)
+                corrExt := na(corrExt) ? ck : (isHigh ? math.max(corrExt, ck) : math.min(corrExt, ck))
+        if winOk and not na(prevPiv) and not na(prevCor) and not na(corrExt) and (pivB - prevB) <= 80
+            bool div = isHigh ? ((piv > prevPiv and corrExt < prevCor) or (piv < prevPiv and corrExt > prevCor)) : ((piv < prevPiv and corrExt > prevCor) or (piv > prevPiv and corrExt < prevCor))
+            if div
+                fired := true
+                if allowDraw
+                    color sc = isHigh ? #ff5252 : #00e676
+                    array.push(smt_lines, line.new(prevB, prevPiv, pivB, piv, color = color.new(sc, 20), style = line.style_dotted, width = 1))
+                    array.push(smt_lbls, label.new(pivB, piv, isHigh ? "SMT ▼" : "SMT ▲", style = label.style_none, textcolor = sc, size = size.tiny, yloc = isHigh ? yloc.abovebar : yloc.belowbar))
+        array.set(smtSt, pIdx, piv)
+        array.set(smtSt, cIdx, corrExt)
+        array.set(smtBar, pIdx, pivB)
+    [fired, pivB]
+
+if smt_enable and inCalcWin and barstate.isconfirmed and bar_index > smt_piv_len + smt_tol_bars
+    int  kStart = math.max(0, smt_piv_len - smt_tol_bars)
+    int  kEnd   = smt_piv_len + smt_tol_bars
+    bool winOk  = nyHm[smt_piv_len] >= 510 and nyHm[smt_piv_len] < 780
+    [bF, bB] = smt_eval(true, smt_ph, smt_corrH, kStart, kEnd, winOk, recentDraw, smt_enable)
+    [lF, lB] = smt_eval(false, smt_pl, smt_corrL, kStart, kEnd, winOk, recentDraw, smt_enable)
+    if bF
+        smt_condBear := true
+        smt_lastDir  := -1
+        smt_lastBar  := bB
+    if lF
+        smt_condBull := true
+        smt_lastDir  := 1
+        smt_lastBar  := lB
+    while array.size(smt_lines) > 4
+        line.delete(array.shift(smt_lines))
+    while array.size(smt_lbls) > 4
+        label.delete(array.shift(smt_lbls))
+
+// ── ORB Breakout + Retest Trade Plan Lifecycle (V11 Lock + 3R/4R Extension) ──────────────────────
+int   htfBias    = (not na(htfC) and not na(htfE20) and not na(htfE50)) ? (htfE20 > htfE50 and htfC > htfE50 ? 1 : htfE20 < htfE50 and htfC < htfE50 ? -1 : 0) : 0
+float pdMidVal   = (not na(pdh) and not na(pdl)) ? (pdh + pdl) * 0.5 : na
+bool  inDiscount = not na(pdMidVal) and close <= pdMidVal
+bool  inPremium  = not na(pdMidVal) and close >= pdMidVal
+
+plan_lvl(int b1, int b2, float px, color col, int lw, bool dashed, string ltxt, color tcol, array<line> ls, array<label> lbs) =>
+    array.push(ls, line.new(b1, px, b2, px, color = col, width = lw, style = dashed ? line.style_dashed : line.style_solid))
+    array.push(lbs, label.new(b2, px, ltxt, style = label.style_label_left, color = color.new(col, 15), textcolor = tcol, size = size.tiny))
+
+plan_setRight(int rightB, array<box> bs, array<line> ls, array<label> lbs) =>
+    for b in bs
+        box.set_right(b, rightB)
+    for l in ls
+        line.set_x2(l, rightB)
+    for lb in lbs
+        label.set_x(lb, rightB)
+
+plan_lvl_left(int b1, int b2, float px, color col, int lw, bool dotted, string ltxt, color tcol, array<line> ls, array<label> lbs) =>
+    array.push(ls, line.new(b1, px, b2, px, color = col, width = lw, style = dotted ? line.style_dotted : line.style_dashed))
+    array.push(lbs, label.new(b1, px, ltxt, style = label.style_label_right, color = color.new(col, 15), textcolor = tcol, size = size.tiny))
+
+plan_setLinesRight(int rightB, array<line> ls) =>
+    for l in ls
+        line.set_x2(l, rightB)
+
+// Indexes in pLvls & p50Lvls: [0]=entry, [1]=initSl, [2]=effSl/lockPx, [3]=tp1, [4]=tp2, [5]=slPct, [6]=lockLvlR
+var int    plan_dir      = 0
+var bool   plan_active   = false
+var bool   plan_filled   = false
+var int    plan_lockR    = -1
+var int    plan_startBar = -999
+var string plan_status   = "IDLE"
+var color  plan_stCol    = HUD_MUTED
+var int    plan_fillTime = na
+var float  plan_trigVolR = na
+var int    day_brkDir    = 0
+var bool   day_isJudas   = false
+var bool   day_oppSwp    = false
+var bool   day_smtTrap   = false
+var string plan_tierTag  = "T2 · %65 SL"
+var array<float> pLvls      = array.new<float>(7, na)
+var array<box>   plan_boxes = array.new<box>()
+var array<line>  plan_lines = array.new<line>()
+var array<label> plan_lbls  = array.new<label>()
+var line         plan_slLn  = na
+var label        plan_slLb  = na
+
+var bool   p50_active   = false
+var bool   p50_filled   = false
+var int    p50_lockR    = -1
+var string p50_status   = "IDLE"
+var color  p50_stCol    = HUD_MUTED
+var array<float> p50Lvls   = array.new<float>(7, na)
+var array<line>  p50_lines = array.new<line>()
+var array<label> p50_lbls  = array.new<label>()
+var line         p50_slLn  = na
+var label        p50_slLb  = na
+
+bool alertOrbLong  = false
+bool alertOrbShort = false
+bool alertJudas    = false
+
+if not plan_enable and (plan_active or p50_active or array.size(plan_boxes) > 0 or array.size(p50_lines) > 0)
+    plan_active := false
+    plan_status := "IDLE"
+    plan_stCol  := HUD_MUTED
+    p50_active  := false
+    p50_status  := "IDLE"
+    p50_stCol   := HUD_MUTED
+    plan_slLn   := na
+    plan_slLb   := na
+    p50_slLn    := na
+    p50_slLb    := na
+    for b in plan_boxes
+        box.delete(b)
+    for l in plan_lines
+        line.delete(l)
+    for lb in plan_lbls
+        label.delete(lb)
+    for l5 in p50_lines
+        line.delete(l5)
+    for lb5 in p50_lbls
+        label.delete(lb5)
+    array.clear(plan_boxes)
+    array.clear(plan_lines)
+    array.clear(plan_lbls)
+    array.clear(p50_lines)
+    array.clear(p50_lbls)
+
+if inCalcWin and barstate.isconfirmed
+    if inOrbBuild
+        day_brkDir  := 0
+        day_isJudas := false
+        day_oppSwp  := false
+        day_smtTrap := false
+
+    if plan_enable and plan_active and bar_index > plan_startBar
+        bool  freezeNow = false
+        float pEnt      = array.get(pLvls, 0)
+        float pSlInit   = array.get(pLvls, 1)
+        float pSlEff    = array.get(pLvls, 2)
+        float pTp1      = array.get(pLvls, 3)
+        float pTp2      = array.get(pLvls, 4)
+        float pRd       = math.abs(pEnt - pSlInit)
+        if orb_eod_close and (nyHm >= 960 or nyDate != curNyDay)
+            plan_status := "EOD CLOSE"
+            plan_stCol  := #ff9800
+            freezeNow   := true
+        else if not plan_filled
+            bool touchedE = (plan_dir == 1 and low <= pEnt and high >= pEnt) or (plan_dir == -1 and high >= pEnt and low <= pEnt)
+            bool hitSlPre = (plan_dir == 1 and low <= pSlInit) or (plan_dir == -1 and high >= pSlInit)
+            bool hitTpPre = (plan_dir == 1 and high >= pTp1) or (plan_dir == -1 and low <= pTp1)
+            if touchedE
+                plan_filled   := true
+                orbFillToday  := true
+                plan_fillTime := time
+                plan_status   := "IN TRADE"
+                plan_stCol  := plan_dir == 1 ? #00bcd4 : #ab47bc
+                if hitSlPre
+                    plan_status := "SL HIT"
+                    plan_stCol  := #f23645
+                    freezeNow   := true
+            else if hitSlPre
+                plan_status := "INVALID"
+                plan_stCol  := #ff9800
+                freezeNow   := true
+            else if hitTpPre
+                plan_status := "MISSED"
+                plan_stCol  := HUD_MUTED
+                freezeNow   := true
+            else if (bar_index - plan_startBar) >= orb_lim_bars
+                plan_status := "EXPIRED"
+                plan_stCol  := HUD_MUTED
+                freezeNow   := true
+        else
+            // Strict SL FIRST using pSlEff from prior bar!
+            if (plan_dir == 1 and low <= pSlEff) or (plan_dir == -1 and high >= pSlEff)
+                plan_status := plan_lockR > 0 ? ("LOCK +" + str.tostring(array.get(pLvls, 6), "#.#") + "R HIT") : plan_lockR == 0 ? "BE EXIT" : "SL HIT"
+                plan_stCol  := plan_lockR > 0 ? #00e676 : plan_lockR == 0 ? #ff9800 : #f23645
+                freezeNow   := true
+            else if (plan_dir == 1 and high >= pTp2) or (plan_dir == -1 and low <= pTp2)
+                plan_status := str.tostring(t2Tp2Rr, "#.#") + "R HIT ★"
+                plan_stCol  := #00e676
+                freezeNow   := true
+            else
+                // Update profit-locks cleanly for NEXT bar+ (no retroactive bar-k lock exit)
+                float r15Px = pEnt + plan_dir * 1.5 * pRd
+                float r20Px = pEnt + plan_dir * 2.0 * pRd
+                float r30Px = pEnt + plan_dir * 3.0 * pRd
+                bool hit15  = (plan_dir == 1 and high >= r15Px) or (plan_dir == -1 and low <= r15Px)
+                bool hit20  = (plan_dir == 1 and high >= r20Px) or (plan_dir == -1 and low <= r20Px)
+                bool hit30  = (plan_dir == 1 and high >= r30Px) or (plan_dir == -1 and low <= r30Px)
+                if t2LkMode == 2 and hit30 and plan_lockR < 2
+                    float nl3 = pEnt + plan_dir * 2.0 * pRd
+                    plan_lockR := 2
+                    array.set(pLvls, 2, nl3)
+                    array.set(pLvls, 6, 2.0)
+                    plan_status := "LOCK +2.0R ✓"
+                    plan_stCol  := #ff9800
+                    if not na(plan_slLn)
+                        line.set_y1(plan_slLn, nl3)
+                        line.set_y2(plan_slLn, nl3)
+                        line.set_color(plan_slLn, #ff9800)
+                        label.set_y(plan_slLb, nl3)
+                        label.set_text(plan_slLb, "T2 LOCK +2.0R " + str.tostring(nl3, format.mintick))
+                        label.set_color(plan_slLb, color.new(#ff9800, 15))
+                else if t2LkMode >= 1 and hit20 and plan_lockR < 1
+                    float lkTarget = t2LkMode == 1 ? 1.5 : 1.0
+                    float nl2      = pEnt + plan_dir * lkTarget * pRd
+                    plan_lockR := 1
+                    array.set(pLvls, 2, nl2)
+                    array.set(pLvls, 6, lkTarget)
+                    plan_status := "LOCK +" + str.tostring(lkTarget, "#.#") + "R ✓"
+                    plan_stCol  := #ff9800
+                    if not na(plan_slLn)
+                        line.set_y1(plan_slLn, nl2)
+                        line.set_y2(plan_slLn, nl2)
+                        line.set_color(plan_slLn, #ff9800)
+                        label.set_y(plan_slLb, nl2)
+                        label.set_text(plan_slLb, "T2 LOCK +" + str.tostring(lkTarget, "#.#") + "R " + str.tostring(nl2, format.mintick))
+                        label.set_color(plan_slLb, color.new(#ff9800, 15))
+                else if (plan_dir == 1 and high >= pTp1) or (plan_dir == -1 and low <= pTp1)
+                    if orb_freeze_tp1
+                        plan_status := str.tostring(orb_tp1_rr, "#.#") + "R TP HIT ✓"
+                        plan_stCol  := #00e676
+                        freezeNow   := true
+                    else if plan_lockR < 0
+                        plan_status := str.tostring(orb_tp1_rr, "#.#") + "R HIT"
+                        plan_stCol  := #2962ff
+                else if orb_use_be and plan_lockR < 0
+                    float pBe = pEnt + plan_dir * orb_be_rr * pRd
+                    if (plan_dir == 1 and high >= pBe) or (plan_dir == -1 and low <= pBe)
+                        plan_lockR := 0
+                        array.set(pLvls, 2, pEnt)
+                        array.set(pLvls, 6, 0.0)
+                        plan_status := "BE ARMED"
+                        plan_stCol  := #2962ff
+                        if not na(plan_slLn)
+                            line.set_y1(plan_slLn, pEnt)
+                            line.set_y2(plan_slLn, pEnt)
+                            line.set_color(plan_slLn, #2962ff)
+                            label.set_y(plan_slLb, pEnt)
+                            label.set_text(plan_slLb, "BE " + str.tostring(pEnt, format.mintick))
+        if freezeNow
+            plan_active := false
+            plan_setRight(bar_index, plan_boxes, plan_lines, plan_lbls)
+
+    if plan_enable and p50_active and bar_index > plan_startBar
+        bool  freeze50  = false
+        float qEnt      = array.get(p50Lvls, 0)
+        float qSlInit   = array.get(p50Lvls, 1)
+        float qSlEff    = array.get(p50Lvls, 2)
+        float qTp1      = array.get(p50Lvls, 3)
+        float qTp2      = array.get(p50Lvls, 4)
+        float qRd       = math.abs(qEnt - qSlInit)
+        if orb_eod_close and (nyHm >= 960 or nyDate != curNyDay)
+            p50_status := "EOD CLOSE"
+            p50_stCol  := #ff9800
+            freeze50   := true
+        else if not p50_filled
+            bool qTouched = (plan_dir == 1 and low <= qEnt and high >= qEnt) or (plan_dir == -1 and high >= qEnt and low <= qEnt)
+            bool qHitSl   = (plan_dir == 1 and low <= qSlInit) or (plan_dir == -1 and high >= qSlInit)
+            bool qHitTp   = (plan_dir == 1 and high >= qTp1) or (plan_dir == -1 and low <= qTp1)
+            if qTouched
+                p50_filled := true
+                p50_status := "IN TRADE"
+                p50_stCol  := #ffb300
+                if qHitSl
+                    p50_status := "SL HIT"
+                    p50_stCol  := #f23645
+                    freeze50   := true
+            else if qHitSl
+                p50_status := "INVALID"
+                p50_stCol  := #ff9800
+                freeze50   := true
+            else if qHitTp
+                p50_status := "MISSED"
+                p50_stCol  := HUD_MUTED
+                freeze50   := true
+            else if (bar_index - plan_startBar) >= orb_lim_bars
+                p50_status := "EXPIRED"
+                p50_stCol  := HUD_MUTED
+                freeze50   := true
+        else
+            if (plan_dir == 1 and low <= qSlEff) or (plan_dir == -1 and high >= qSlEff)
+                p50_status := p50_lockR > 0 ? ("LOCK +" + str.tostring(array.get(p50Lvls, 6), "#.#") + "R HIT") : p50_lockR == 0 ? "BE EXIT" : "SL HIT"
+                p50_stCol  := p50_lockR > 0 ? #00e676 : p50_lockR == 0 ? #ff9800 : #f23645
+                freeze50   := true
+            else if (plan_dir == 1 and high >= qTp2) or (plan_dir == -1 and low <= qTp2)
+                p50_status := str.tostring(p50Tp2Rr, "#.#") + "R HIT ★"
+                p50_stCol  := #00e676
+                freeze50   := true
+            else
+                float q20Px = qEnt + plan_dir * 2.0 * qRd
+                float q30Px = qEnt + plan_dir * 3.0 * qRd
+                bool qHit20 = (plan_dir == 1 and high >= q20Px) or (plan_dir == -1 and low <= q20Px)
+                bool qHit30 = (plan_dir == 1 and high >= q30Px) or (plan_dir == -1 and low <= q30Px)
+                if p50LkMode == 2 and qHit30 and p50_lockR < 2
+                    float nl3_50 = qEnt + plan_dir * 2.0 * qRd
+                    p50_lockR := 2
+                    array.set(p50Lvls, 2, nl3_50)
+                    array.set(p50Lvls, 6, 2.0)
+                    p50_status := "LOCK +2.0R ✓"
+                    p50_stCol  := #ff9800
+                    if not na(p50_slLn)
+                        line.set_y1(p50_slLn, nl3_50)
+                        line.set_y2(p50_slLn, nl3_50)
+                        line.set_color(p50_slLn, #ff9800)
+                        label.set_y(p50_slLb, nl3_50)
+                        label.set_text(p50_slLb, "%50 LOCK +2R " + str.tostring(nl3_50, format.mintick))
+                else if p50LkMode >= 1 and qHit20 and p50_lockR < 1
+                    float lk50 = p50LkMode == 1 ? 1.5 : 1.0
+                    float nl2_50 = qEnt + plan_dir * lk50 * qRd
+                    p50_lockR := 1
+                    array.set(p50Lvls, 2, nl2_50)
+                    array.set(p50Lvls, 6, lk50)
+                    p50_status := "LOCK +" + str.tostring(lk50, "#.#") + "R ✓"
+                    p50_stCol  := #ff9800
+                    if not na(p50_slLn)
+                        line.set_y1(p50_slLn, nl2_50)
+                        line.set_y2(p50_slLn, nl2_50)
+                        line.set_color(p50_slLn, #ff9800)
+                        label.set_y(p50_slLb, nl2_50)
+                        label.set_text(p50_slLb, "%50 LOCK +" + str.tostring(lk50, "#.#") + "R " + str.tostring(nl2_50, format.mintick))
+                else if (plan_dir == 1 and high >= qTp1) or (plan_dir == -1 and low <= qTp1)
+                    if orb_freeze_tp1
+                        p50_status := str.tostring(orb_tp1_rr, "#.#") + "R TP HIT ✓"
+                        p50_stCol  := #00e676
+                        freeze50   := true
+                    else if p50_lockR < 0
+                        p50_status := str.tostring(orb_tp1_rr, "#.#") + "R HIT"
+                        p50_stCol  := #ffb300
+                else if orb_use_be and p50_lockR < 0
+                    float qBe = qEnt + plan_dir * orb_be_rr * qRd
+                    if (plan_dir == 1 and high >= qBe) or (plan_dir == -1 and low <= qBe)
+                        p50_lockR := 0
+                        array.set(p50Lvls, 2, qEnt)
+                        array.set(p50Lvls, 6, 0.0)
+                        p50_status := "BE ARMED"
+                        p50_stCol  := #2962ff
+        if freeze50
+            p50_active := false
+            plan_setLinesRight(bar_index, p50_lines)
+
+    bool preOppSwpLong  = swpPmLo or swpLonLo or swpMidDn or swpPdl
+    bool preOppSwpShort = swpPmHi or swpLonHi or swpMidUp or swpPdh
+
+    if inTrdWin and not na(orbHi) and not na(orbLo) and bar_index >= 3
+        float barRng   = math.max(high - low, syminfo.mintick)
+        float orbRngN  = orbHi - orbLo
+        float orbPctN  = orbLo > 0 ? (orbRngN / orbLo) * 100.0 : 0.0
+        bool  orbPctOk = orb_min_pct_filt <= 0.0 or orbPctN >= orb_min_pct_filt
+        bool  bullM1a  = not orb_use_m1a or ((close - low) / barRng) >= orb_min_q
+        bool  bearM1a  = not orb_use_m1a or ((high - close) / barRng) >= orb_min_q
+        int   rawDir   = close > orbHi ? 1 : close < orbLo ? -1 : 0
+        if rawDir != 0 and firstBrkDir == 0
+            firstBrkDir := rawDir
+
+        int  trigDir   = 0
+        bool isJudasEv = false
+
+        if (isJudasMode or (isHybMode and not orbFillToday)) and firstBrkDir != 0 and not judasFiredDay and nyHm < judasEndHm
+            int  jDir    = -firstBrkDir
+            bool jCross  = jDir == 1 ? (close > orbHi) : (close < orbLo)
+            bool jHtfOk  = not orb_use_htf or (jDir == 1 ? htfBias != -1 : htfBias != 1)
+            bool jQualOk = jDir == 1 ? bullM1a : bearM1a
+            if jCross and jHtfOk and jQualOk
+                trigDir       := jDir
+                isJudasEv     := true
+                judasFiredDay := true
+
+        if trigDir == 0 and not isJudasMode and not orbFiredDay and nyHm >= defStartHm and orbPctOk
+            if rawDir == 0
+                accCnt := 0
+                accDir := 0
+            else
+                if rawDir == accDir
+                    accCnt += 1
+                else
+                    accDir := rawDir
+                    accCnt := 1
+                bool d2bOk  = not (isDefMode and def_sub_mode == "2-Bar Kabul (D2b)") or accCnt >= 2
+                bool htfOk  = not orb_use_htf or (rawDir == 1 ? htfBias != -1 : htfBias != 1)
+                bool qualOk = rawDir == 1 ? bullM1a : bearM1a
+                if d2bOk
+                    if htfOk and qualOk
+                        trigDir     := rawDir
+                        orbFiredDay := true
+                    else if not htfOk
+                        orbFiredDay := true
+
+        bool oppSwpHitNow = trigDir == 1 ? preOppSwpLong : trigDir == -1 ? preOppSwpShort : false
+        bool liqOkNow     = not liq_req_opp_swp or oppSwpHitNow
+        bool spxTrapNow   = trigDir != 0 and smt_enable and not na(spxOrbHi) and not na(spxOrbLo) and not na(smt_corrH) and not na(smt_corrL) and (trigDir == 1 ? smt_corrH <= spxOrbHi : smt_corrL >= spxOrbLo)
+        bool smtWallOk    = spx_orb_smt_mode != "SMT Trap Blokla" or not spxTrapNow
+
+        if trigDir != 0 and orbPctOk and liqOkNow and smtWallOk
+            day_brkDir  := trigDir
+            day_isJudas := isJudasEv
+            day_oppSwp  := oppSwpHitNow
+            day_smtTrap := spxTrapNow
+            bool   isRetest = orb_entry_mode == "Retest Limit (ORB / FVG)"
+            bool   isSh1a   = orb_retest_depth == "SH1a · %35 Derin + ORB Dışı SL (Prop)"
+            bool   isSh1b   = orb_retest_depth == "SH1b · %50 Derin + ORB Dışı SL"
+            float  rawEntry = close
+            string entTag   = isJudasEv ? "JUDAS CLOSE" : "CLOSE"
+            if isRetest
+                if isSh1a
+                    rawEntry := trigDir == 1 ? (orbHi - 0.35 * orbRngN) : (orbLo + 0.35 * orbRngN)
+                    entTag   := (isJudasEv ? "JUDAS " : "") + "SH1a %35"
+                else if isSh1b
+                    rawEntry := (orbHi + orbLo) * 0.5
+                    entTag   := (isJudasEv ? "JUDAS " : "") + "SH1b %50"
+                else if trigDir == 1
+                    bool hasFvg = low > high[2]
+                    rawEntry := hasFvg ? math.min(low, orbHi) : orbHi
+                    entTag   := isJudasEv ? "JUDAS RETEST" : (hasFvg ? "FVG/ORB RETEST" : "ORB RETEST")
+                else
+                    bool hasFvgS = low[2] > high
+                    rawEntry := hasFvgS ? math.max(high, orbLo) : orbLo
+                    entTag   := isJudasEv ? "JUDAS RETEST" : (hasFvgS ? "FVG/ORB RETEST" : "ORB RETEST")
+
+            float rawSl    = trigDir == 1 ? orbLo : orbHi
+            float t1Risk   = math.max(math.abs(rawEntry - rawSl), math.max(orb_min_sl_atr * safeAtr, rawEntry * (orb_min_sl_pct * 0.01)))
+            float t1SlPct  = rawEntry > 0 ? (t1Risk / rawEntry) * 100.0 : 999.0
+            float orbMid   = (orbHi + orbLo) * 0.5
+            float raw50D   = trigDir == 1 ? (rawEntry - orbMid) : (orbMid - rawEntry)
+            float min50D   = math.max(rawEntry * (orb50_min_sl_pct * 0.01), syminfo.mintick * 5)
+            float risk50   = raw50D > min50D ? raw50D : math.max(t1Risk * 0.50, min50D)
+            float sl50     = trigDir == 1 ? (rawEntry - risk50) : (rawEntry + risk50)
+            float sl50Pct  = rawEntry > 0 ? (risk50 / rawEntry) * 100.0 : 999.0
+
+            // SH1a/SH1b structural outside-ORB SL: opposite edge +/- 0.10*ATR
+            float shOutRaw = trigDir == 1 ? (orbLo - 0.10 * safeAtr) : (orbHi + 0.10 * safeAtr)
+            float shOutD   = math.max(trigDir == 1 ? (rawEntry - shOutRaw) : (shOutRaw - rawEntry), 0.25 * safeAtr)
+
+            bool  isDualMode = orb_plan_tier == "T2 %65 + ORB %50 (Çift Sade Plan)"
+            bool  isOnly50   = orb_plan_tier == "Sadece ORB %50 (Orta Nokta SL)"
+            bool  isT1Only   = orb_plan_tier == "Sadece T1 · Standart (%100 SL)"
+            float riskDist   = (isSh1a or isSh1b) ? shOutD : isOnly50 ? risk50 : isT1Only ? t1Risk : (t1Risk * t2_sl_mult)
+            float finalSl    = trigDir == 1 ? (rawEntry - riskDist) : (rawEntry + riskDist)
+            float slPct      = rawEntry > 0 ? (riskDist / rawEntry) * 100.0 : 999.0
+
+            if t1SlPct <= orb_max_sl_pct and slPct <= orb_max_sl_pct
+                alertOrbLong  := trigDir == 1
+                alertOrbShort := trigDir == -1
+                alertJudas    := isJudasEv
+                string baseTTag = (isSh1a or isSh1b) ? "SH1 ORB-DIŞI" : isOnly50 ? "ORB %50 SL" : isT1Only ? "T1 · %100 SL" : ("T2 · %" + str.tostring(math.round(t2_sl_mult * 100)) + " SL")
+                string tierTag  = isJudasEv ? ("JUDAS " + baseTTag) : baseTTag
+                float  tp1Val   = trigDir == 1 ? (rawEntry + riskDist * orb_tp1_rr) : (rawEntry - riskDist * orb_tp1_rr)
+                float  tp2Val   = trigDir == 1 ? (rawEntry + riskDist * t2Tp2Rr)    : (rawEntry - riskDist * t2Tp2Rr)
+                float  tp1_50   = trigDir == 1 ? (rawEntry + risk50 * orb_tp1_rr)   : (rawEntry - risk50 * orb_tp1_rr)
+                float  tp2_50   = trigDir == 1 ? (rawEntry + risk50 * p50Tp2Rr)     : (rawEntry - risk50 * p50Tp2Rr)
+                string orbNm    = orb_mode == "ORB15 (09:30–09:45 NY)" ? "ORB15" : "ORB30"
+                bool   isDeadV  = vol_ratio < 0.80
+                string volTxt   = isDeadV ? ("⚠ ÖLÜ VOL (" + str.tostring(vol_ratio, "#.##") + "x · Pas/Yarı Risk)") : ("✓ NORMAL (" + str.tostring(vol_ratio, "#.##") + "x)")
+                bool   smtOk    = smt_enable and (bar_index - smt_lastBar) <= 24 and smt_lastDir != 0
+                string spxTag   = spx_orb_smt_mode == "Kapalı" or not smt_enable ? "" : spxTrapNow ? " · ⚠ SPX SMT TRAP" : " · ✓ SPX SYNC"
+                string smtTxt   = (not smt_enable ? "KAPALI" : smtOk ? (smt_lastDir == 1 ? ("BULL (" + smt_short_lbl + ")") : ("BEAR (" + smt_short_lbl + ")")) : ("SYNC (" + smt_short_lbl + ")")) + spxTag
+                string liqTxt   = oppSwpHitNow ? "✓ TERS LİKİDİTE SÜPÜRÜLDÜ" : "· Ters Likidite Yok"
+
+                if alert_dyn_enable
+                    string dirEmoji  = trigDir == 1 ? "🟢 LONG" : "🔴 SHORT"
+                    string t2LkLine  = t2LkMode >= 1 ? "\n🔐 Kâr Kilidi: 2R temas -> SL +1.5R" : ""
+                    [t2SigLot, t2SigRisk]   = calc_lot(rawEntry, finalSl)
+                    [p50SigLot, p50SigRisk] = calc_lot(rawEntry, sl50)
+                    string p50Alert  = isDualMode ? ("\n--- Plan B (ORB %50) ---\n🛑 %50 SL: " + str.tostring(sl50, format.mintick) + " (-%" + str.tostring(sl50Pct, "#.##") + ")\n🎯 %50 TP1/TP2: " + str.tostring(tp1_50, format.mintick) + " / " + str.tostring(tp2_50, format.mintick) + " (" + str.tostring(p50Tp2Rr, "#.#") + "R)\n📦 %50 MT5 Lot: " + fmt_lot_alert(p50SigLot, p50SigRisk)) : ""
+                    string dynMsg    = "[SMC_SIGNAL]\n🔵 " + syminfo.ticker + " (" + timeframe.period + ") · " + orbNm + " [" + (isDualMode ? (tierTag + " + ORB %50") : tierTag) + "] " + dirEmoji +
+                         "\n📍 Giriş (" + entTag + "): " + str.tostring(rawEntry, format.mintick) +
+                         "\n🛑 Stop Loss: " + str.tostring(finalSl, format.mintick) + " (-%" + str.tostring(slPct, "#.##") + ")" +
+                         t2LkLine +
+                         "\n🎯 TP1 (" + str.tostring(orb_tp1_rr, "#.#") + "R): " + str.tostring(tp1Val, format.mintick) +
+                         "\n🚀 TP2 (" + str.tostring(t2Tp2Rr, "#.#") + "R ★): " + str.tostring(tp2Val, format.mintick) +
+                         "\n📦 MT5 Lot: " + fmt_lot_alert(t2SigLot, t2SigRisk) +
+                         p50Alert +
+                         "\n🎯 Likidite: " + liqTxt + " | Vol: " + volTxt +
+                         "\n🔗 SMT: " + smtTxt +
+                         "\n⏱ Not: Prop Risk %" + str.tostring(plan_risk_pct, "#.#") + " · EOD 16:00 NY" +
+                         "\n[/SMC_SIGNAL]"
+                    alert(dynMsg, alert.freq_once_per_bar_close)
+
+                if plan_enable
+                    if plan_active
+                        plan_setRight(bar_index, plan_boxes, plan_lines, plan_lbls)
+                    if p50_active
+                        plan_setLinesRight(bar_index, p50_lines)
+                    bool  immFill   = not isRetest or (trigDir == 1 ? low <= rawEntry : high >= rawEntry)
+                    if immFill
+                        orbFillToday := true
+                    color entCol    = isJudasEv ? #ff9800 : isOnly50 ? #ffb300 : isT1Only ? (trigDir == 1 ? #00bcd4 : #ab47bc) : (trigDir == 1 ? #00bcd4 : #e040fb)
+                    color tp1Col    = isOnly50 ? #ffb300 : #2962ff
+                    color tp2Col    = #00e676
+                    color entTxtCol = isJudasEv or isOnly50 or trigDir == 1 ? color.black : color.white
+
+                    plan_dir      := trigDir
+                    plan_active   := true
+                    plan_filled   := immFill
+                    plan_lockR    := -1
+                    plan_fillTime := immFill ? time : na
+                    plan_trigVolR := vol_ratio
+                    plan_startBar := bar_index
+                    plan_tierTag  := tierTag
+                    plan_status   := immFill ? "IN TRADE" : "WAIT RETEST"
+                    plan_stCol    := immFill ? entCol : tp1Col
+                    array.set(pLvls, 0, rawEntry)
+                    array.set(pLvls, 1, finalSl)
+                    array.set(pLvls, 2, finalSl)
+                    array.set(pLvls, 3, tp1Val)
+                    array.set(pLvls, 4, tp2Val)
+                    array.set(pLvls, 5, slPct)
+                    array.set(pLvls, 6, -1.0)
+
+                    if isDualMode
+                        p50_active := true
+                        p50_filled := immFill
+                        p50_lockR  := -1
+                        p50_status := immFill ? "IN TRADE" : "WAIT RETEST"
+                        p50_stCol  := immFill ? #ffb300 : #ff9800
+                        array.set(p50Lvls, 0, rawEntry)
+                        array.set(p50Lvls, 1, sl50)
+                        array.set(p50Lvls, 2, sl50)
+                        array.set(p50Lvls, 3, tp1_50)
+                        array.set(p50Lvls, 4, tp2_50)
+                        array.set(p50Lvls, 5, sl50Pct)
+                        array.set(p50Lvls, 6, -1.0)
+                    else
+                        p50_active := false
+                        p50_status := "OFF"
+                        p50_stCol  := HUD_MUTED
+
+                    if recentPlan
+                        int initR = bar_index + plan_pad_bars
+                        array.clear(plan_boxes)
+                        array.clear(plan_lines)
+                        array.clear(plan_lbls)
+                        array.push(plan_boxes, box.new(bar_index, math.max(rawEntry, finalSl), initR, math.min(rawEntry, finalSl), border_color = color.new(#f23645, 74), bgcolor = color.new(#f23645, 91)))
+                        array.push(plan_boxes, box.new(bar_index, math.max(rawEntry, tp1Val), initR, math.min(rawEntry, tp1Val), border_color = color.new(tp1Col, 76), bgcolor = color.new(tp1Col, 92)))
+                        array.push(plan_boxes, box.new(bar_index, math.max(tp1Val, tp2Val), initR, math.min(tp1Val, tp2Val), border_color = color.new(tp2Col, 55), bgcolor = color.new(tp2Col, 85), text = orbNm + " " + (isOnly50 ? "%50" : "T2") + " " + str.tostring(orb_tp1_rr, "#.#") + "R–" + str.tostring(t2Tp2Rr, "#.#") + "R", text_color = color.new(tp2Col, 20), text_size = size.tiny, text_halign = text.align_center, text_valign = text.align_center))
+                        string entLblStr = "ENTRY " + str.tostring(rawEntry, format.mintick) + " [" + entTag + "]"
+                        plan_lvl(bar_index, initR, rawEntry, entCol, 2, false, entLblStr, entTxtCol, plan_lines, plan_lbls)
+                        string slLblStr  = (isDualMode ? "T2 SL " : "SL ") + str.tostring(finalSl, format.mintick) + " (-" + str.tostring(slPct, "#.##") + "%)"
+                        plan_lvl(bar_index, initR, finalSl, #f23645, 2, false, slLblStr, color.white, plan_lines, plan_lbls)
+                        plan_slLn := array.get(plan_lines, array.size(plan_lines) - 1)
+                        plan_slLb := array.get(plan_lbls, array.size(plan_lbls) - 1)
+                        plan_lvl(bar_index, initR, tp1Val, tp1Col, 1, true, (isDualMode ? "T2 " : "") + str.tostring(orb_tp1_rr, "#.#") + "R " + str.tostring(tp1Val, format.mintick), isOnly50 ? color.black : color.white, plan_lines, plan_lbls)
+                        plan_lvl(bar_index, initR, tp2Val, tp2Col, 2, false, (isDualMode ? "T2 " : "") + str.tostring(t2Tp2Rr, "#.#") + "R ★ " + str.tostring(tp2Val, format.mintick), color.black, plan_lines, plan_lbls)
+
+                        if isDualMode
+                            array.clear(p50_lines)
+                            array.clear(p50_lbls)
+                            plan_lvl_left(bar_index, initR, sl50, #ff7043, 1, true, "%50 SL " + str.tostring(sl50, format.mintick) + " (-" + str.tostring(sl50Pct, "#.##") + "%)", color.white, p50_lines, p50_lbls)
+                            p50_slLn := array.get(p50_lines, array.size(p50_lines) - 1)
+                            p50_slLb := array.get(p50_lbls, array.size(p50_lbls) - 1)
+                            plan_lvl_left(bar_index, initR, tp1_50, #ffb300, 1, true, "%50 " + str.tostring(orb_tp1_rr, "#.#") + "R " + str.tostring(tp1_50, format.mintick), color.black, p50_lines, p50_lbls)
+                            plan_lvl_left(bar_index, initR, tp2_50, #fdd835, 1, false, "%50 " + str.tostring(p50Tp2Rr, "#.#") + "R ★ " + str.tostring(tp2_50, format.mintick), color.black, p50_lines, p50_lbls)
+
+    if not na(lonHi) and high > lonHi
+        swpLonHi := true
+    if not na(lonLo) and low < lonLo
+        swpLonLo := true
+    if not na(pmHi) and high > pmHi
+        swpPmHi := true
+    if not na(pmLo) and low < pmLo
+        swpPmLo := true
+    if nyHm >= 300 and not na(nyMidOpen)
+        if high > nyMidOpen
+            swpMidUp := true
+        if low < nyMidOpen
+            swpMidDn := true
+    if not na(pdh) and high > pdh
+        swpPdh := true
+    if not na(pdl) and low < pdl
+        swpPdl := true
+
+if plan_enable and plan_active and bar_index > plan_startBar
+    plan_setRight(bar_index + plan_pad_bars, plan_boxes, plan_lines, plan_lbls)
+if plan_enable and p50_active and bar_index > plan_startBar
+    plan_setLinesRight(bar_index + plan_pad_bars, p50_lines)
+
+hud_row(table t, int r, string k, string v, color bg, color fg, string sz) =>
+    table.cell(t, 0, r, k, text_size = sz, bgcolor = HUD_BG, text_color = HUD_MUTED)
+    table.cell(t, 1, r, v, text_size = sz, bgcolor = bg, text_color = fg)
+
+// ── Compact Dark Index ORB + SMT HUD (Bottom Right, 12 Rows) ─────────────────────────────────────
+if hud_enable and barstate.islast
+    var orb_tbl = table.new(hud_loc, 2, 13, HUD_BG, HUD_BORDER, 1, HUD_BORDER, 1)
+    string htfLbl  = htf_tf == "60" ? "1H" : htf_tf == "240" ? "4H" : htf_tf == "D" ? "1D" : htf_tf
+    int    effDir  = day_brkDir != 0 ? day_brkDir : htfBias
+    color  dirCol  = effDir == 1 ? #089981 : effDir == -1 ? #f23645 : HUD_MUTED
+    string dirTxt  = effDir == 1 ? "LONG BIAS" : effDir == -1 ? "SHORT BIAS" : "NEUTRAL"
+    string tfWarn  = isTf15 ? "NQ/SPX ORB V11" : "NQ V11 · ⚠ 15m ÖNERİLİR"
+    table.cell(orb_tbl, 0, 0, tfWarn, text_size = hud_size, bgcolor = HUD_HDR_BG, text_color = isTf15 ? chart.fg_color : #ff9800)
+    table.cell(orb_tbl, 1, 0, dirTxt, text_size = hud_size, bgcolor = HUD_HDR_BG, text_color = dirCol)
+
+    string r1Txt = htfBias == 1 ? "✓ BULL" : htfBias == -1 ? "✓ BEAR" : "⏳ FLAT"
+    color  r1Col = htfBias == 1 ? #089981 : htfBias == -1 ? #f23645 : HUD_MUTED
+    hud_row(orb_tbl, 1, "1. HTF Bias (" + htfLbl + ")", r1Txt, htfBias != 0 ? color.new(r1Col, 86) : HUD_BG, r1Col, hud_size)
+
+    string r2Txt = inOrbBuild ? "⏳ ORB BUILD" : inTrdWin ? "✓ TRADE WIN" : "⏳ OFF"
+    color  r2Col = inOrbBuild ? #ff9800 : inTrdWin ? #089981 : HUD_MUTED
+    hud_row(orb_tbl, 2, "2. Cash Open (NY)", r2Txt, (inOrbBuild or inTrdWin) ? color.new(r2Col, 86) : HUD_BG, r2Col, hud_size)
+
+    bool   hasOrb  = not na(orbHi) and not na(orbLo)
+    float  orbRng  = hasOrb ? (orbHi - orbLo) : na
+    float  orbPct  = hasOrb and orbLo > 0 ? (orbRng / orbLo) * 100.0 : na
+    string orbTag  = orb_mode == "ORB15 (09:30–09:45 NY)" ? "15m" : "30m"
+    string r3Txt   = hasOrb ? (orbTag + " · " + str.tostring(orbRng, "#.#") + " (" + str.tostring(orbPct, "#.##") + "%)") : "⏳ WAIT"
+    hud_row(orb_tbl, 3, "3. ORB Range", r3Txt, hasOrb ? color.new(#2962ff, 88) : HUD_BG, hasOrb ? #64b5f6 : HUD_MUTED, hud_size)
+
+    string r4Txt = day_brkDir == 1 ? (orb_use_m1a ? "✓ LONG (Q60)" : "✓ LONG") : day_brkDir == -1 ? (orb_use_m1a ? "✓ SHORT (Q60)" : "✓ SHORT") : "⏳ WAIT"
+    color  r4Col = day_brkDir == 1 ? #089981 : day_brkDir == -1 ? #f23645 : HUD_MUTED
+    hud_row(orb_tbl, 4, "4. Breakout + Q60", r4Txt, day_brkDir != 0 ? color.new(r4Col, 86) : HUD_BG, r4Col, hud_size)
+
+    bool   smtFresh = smt_enable and (bar_index - smt_lastBar) <= 24 and smt_lastDir != 0
+    string r5Txt    = not smt_enable ? "· KAPALI" : smtFresh ? (smt_lastDir == 1 ? "✓ BULL" : "✓ BEAR") : "· SYNC"
+    color  r5Col    = smtFresh ? (smt_lastDir == 1 ? #00e676 : #ff5252) : HUD_MUTED
+    hud_row(orb_tbl, 5, "5. SMT (" + smt_short_lbl + ")", r5Txt, smtFresh ? color.new(r5Col, 86) : HUD_BG, r5Col, hud_size)
+
+    string r6Txt = na(pdMidVal) ? "· YOK" : inDiscount ? "DISC (<=50%)" : "PREM (>=50%)"
+    color  r6Col = na(pdMidVal) ? HUD_MUTED : inDiscount ? #00bcd4 : #ffb74d
+    hud_row(orb_tbl, 6, "6. PDH / PDL Zone", r6Txt, HUD_BG, r6Col, hud_size)
+
+    int    heldMins   = plan_active and plan_filled and not na(plan_fillTime) ? math.max(0, int((time - plan_fillTime) / 60000)) : 0
+    bool   isStale3h  = plan_active and plan_filled and heldMins >= 180
+    bool   show50Hud  = orb_plan_tier == "T2 %65 + ORB %50 (Çift Sade Plan)"
+    string r7Key      = show50Hud ? "7. Plan A (T2)" : "7. ORB PLAN"
+    string r7Base     = plan_active ? (plan_tierTag + " · " + plan_status) : plan_status
+    string r7Txt      = not plan_enable ? "KAPALI" : r7Base + (isStale3h ? (" · ⏱ " + str.tostring(heldMins / 60.0, "#.#") + "h BAYAT") : "")
+    color  r7Col      = isStale3h ? #ff9800 : plan_stCol
+    hud_row(orb_tbl, 7, r7Key, r7Txt, plan_active ? color.new(r7Col, 86) : HUD_BG, r7Col, hud_size)
+
+    float  p50SlPct = array.get(p50Lvls, 5)
+    string r8Txt50  = not plan_enable ? "KAPALI" : not show50Hud ? "· TEK PLAN" : (p50_status + (not na(p50SlPct) ? (" · SL -" + str.tostring(p50SlPct, "#.##") + "%") : ""))
+    color  r8Col50  = show50Hud and plan_enable ? p50_stCol : HUD_MUTED
+    hud_row(orb_tbl, 8, "8. Plan B (ORB %50)", r8Txt50, (show50Hud and p50_active) ? color.new(r8Col50, 86) : HUD_BG, r8Col50, hud_size)
+
+    float  effVolR = plan_active and not na(plan_trigVolR) ? plan_trigVolR : vol_ratio
+    bool   isDeadV = effVolR < 0.80
+    string r8VolTx = isDeadV ? ("⚠ ÖLÜ VOL (" + str.tostring(effVolR, "#.##") + "x · Pas/Yarı)") : ("✓ NORMAL (" + str.tostring(effVolR, "#.##") + "x)")
+    color  r8VolCl = isDeadV ? #ff9800 : #089981
+    hud_row(orb_tbl, 9, "9. Volatilite (V9.4a)", r8VolTx, color.new(r8VolCl, 88), r8VolCl, hud_size)
+
+    float  pSlPct = array.get(pLvls, 5)
+    string r9Txt  = (not na(pSlPct) and plan_active ? ("SL -" + str.tostring(pSlPct, "#.##") + "% · ") : ("Risk %" + str.tostring(plan_risk_pct, "#.#") + " · ")) + str.tostring(orb_tp1_rr, "#.#") + "R/" + str.tostring(t2Tp2Rr, "#.#") + "R"
+    hud_row(orb_tbl, 10, "10. Risk / Hedef", r9Txt, HUD_BG, HUD_MUTED, hud_size)
+
+    string r11Txt = day_isJudas ? "⚡ JUDAS FLIP A1b" : day_smtTrap ? "⚠ SMT TRAP" : (day_oppSwp or swpPmLo or swpPmHi or swpLonLo or swpLonHi) ? "✓ PRE-MKT/LON SWP" : "⏳ BEKLENİYOR"
+    color  r11Col = day_isJudas ? #ff9800 : day_smtTrap ? #f23645 : (day_oppSwp or swpPmLo or swpPmHi or swpLonLo or swpLonHi) ? #089981 : HUD_MUTED
+    hud_row(orb_tbl, 11, "11. Likidite / Judas", r11Txt, (day_isJudas or day_smtTrap or day_oppSwp) ? color.new(r11Col, 86) : HUD_BG, r11Col, hud_size)
+    [hT2Lot, hT2Usd] = calc_lot(array.get(pLvls, 0), array.get(pLvls, 1))
+    [h50Lot, h50Usd] = calc_lot(array.get(p50Lvls, 0), array.get(p50Lvls, 1))
+    bool   hHasA    = not na(array.get(pLvls, 0))
+    bool   hHasB    = show50Hud and not na(array.get(p50Lvls, 1))
+    string r12Txt   = not hHasA ? "—" : hHasB ? ("T2: " + fmt_lot_hud(hT2Lot, hT2Usd) + " | %50: " + fmt_lot_hud(h50Lot, h50Usd)) : fmt_lot_hud(hT2Lot, hT2Usd)
+    bool   hLotWarn = (hHasA and hT2Lot < lot_step) or (hHasB and h50Lot < lot_step)
+    color  r12Col   = not hHasA ? HUD_MUTED : hLotWarn ? #ff9800 : #fbc02d
+    hud_row(orb_tbl, 12, "12. MT5 Lot (%" + str.tostring(lot_risk_pct, "#.##") + ")", r12Txt, hHasA ? color.new(r12Col, 86) : HUD_BG, r12Col, hud_size)
+
+// ── Renkli Aktif Fiyat Paneli (V11) ──────────────────────────────────────────────────────────────
+if show_price_panel and barstate.islast
+    var px_tbl = table.new(price_loc, 2, 11, HUD_BG, HUD_BORDER, 1, HUD_BORDER, 1)
+    bool   hasPx   = not na(array.get(pLvls, 0))
+    bool   showB   = orb_plan_tier == "T2 %65 + ORB %50 (Çift Sade Plan)"
+    string dirTagP = not hasPx ? "BEKLE" : plan_dir == 1 ? ("LONG · " + plan_status) : ("SHORT · " + plan_status)
+    color  dirColP = not hasPx ? HUD_MUTED : plan_dir == 1 ? #00bcd4 : #e040fb
+    table.cell(px_tbl, 0, 0, isTf15 ? "FİYAT PANELİ (15m)" : "FİYAT · ⚠ 15m ÖNERİLİR", text_size = price_size, bgcolor = HUD_HDR_BG, text_color = isTf15 ? chart.fg_color : #ff9800)
+    table.cell(px_tbl, 1, 0, dirTagP, text_size = price_size, bgcolor = HUD_HDR_BG, text_color = dirColP)
+
+    float pxEnt  = array.get(pLvls, 0)
+    float pxSl   = array.get(pLvls, 1)
+    float pxEff  = array.get(pLvls, 2)
+    float pxTp1  = array.get(pLvls, 3)
+    float pxTp2  = array.get(pLvls, 4)
+    float pxLkR  = array.get(pLvls, 6)
+    color entBg  = plan_dir == 1 ? color.new(#00bcd4, 82) : color.new(#ab47bc, 82)
+    color entFg  = plan_dir == 1 ? #00e5ff : #e040fb
+    hud_row(px_tbl, 1, "ENTRY", hasPx ? str.tostring(pxEnt, format.mintick) : "-", hasPx ? entBg : HUD_BG, hasPx ? entFg : HUD_MUTED, price_size)
+    hud_row(px_tbl, 2, "T2 SL (-" + (hasPx ? str.tostring(array.get(pLvls, 5), "#.##") : "0") + "%)", hasPx ? str.tostring(pxSl, format.mintick) : "-", hasPx ? color.new(#f23645, 80) : HUD_BG, hasPx ? #ff5252 : HUD_MUTED, price_size)
+    string lkKey = plan_lockR > 0 ? ("LOCK +" + str.tostring(pxLkR, "#.#") + "R") : plan_lockR == 0 ? "BE (0R)" : "LOCK / BE"
+    hud_row(px_tbl, 3, lkKey, hasPx ? (plan_lockR >= 0 ? str.tostring(pxEff, format.mintick) : "Bekle (2R)") : "-", (hasPx and plan_lockR >= 0) ? color.new(#ff9800, 78) : HUD_BG, (hasPx and plan_lockR >= 0) ? #ffb74d : HUD_MUTED, price_size)
+    hud_row(px_tbl, 4, "T2 TP1 (" + str.tostring(orb_tp1_rr, "#.#") + "R)", hasPx ? str.tostring(pxTp1, format.mintick) : "-", hasPx ? color.new(#2962ff, 80) : HUD_BG, hasPx ? #64b5f6 : HUD_MUTED, price_size)
+    hud_row(px_tbl, 5, "T2 TP2 (" + str.tostring(t2Tp2Rr, "#.#") + "R ★)", hasPx ? str.tostring(pxTp2, format.mintick) : "-", hasPx ? color.new(#00e676, 82) : HUD_BG, hasPx ? #00e676 : HUD_MUTED, price_size)
+
+    float qSl50  = array.get(p50Lvls, 1)
+    float qTp1_5 = array.get(p50Lvls, 3)
+    float qTp2_5 = array.get(p50Lvls, 4)
+    bool  has50P = showB and not na(qSl50)
+    hud_row(px_tbl, 6, "%50 SL", has50P ? str.tostring(qSl50, format.mintick) : "-", has50P ? color.new(#ff7043, 82) : HUD_BG, has50P ? #ffab91 : HUD_MUTED, price_size)
+    hud_row(px_tbl, 7, "%50 TP1 (" + str.tostring(orb_tp1_rr, "#.#") + "R)", has50P ? str.tostring(qTp1_5, format.mintick) : "-", has50P ? color.new(#ffb300, 82) : HUD_BG, has50P ? #ffd54f : HUD_MUTED, price_size)
+    hud_row(px_tbl, 8, "%50 TP2 (" + str.tostring(p50Tp2Rr, "#.#") + "R ★)", has50P ? str.tostring(qTp2_5, format.mintick) : "-", has50P ? color.new(#fdd835, 82) : HUD_BG, has50P ? #fff176 : HUD_MUTED, price_size)
+    [pxT2Lot, pxT2Usd] = calc_lot(pxEnt, pxSl)
+    [px50Lot, px50Usd] = calc_lot(array.get(p50Lvls, 0), qSl50)
+    string t2LotKey = orb_plan_tier == "Sadece ORB %50 (Orta Nokta SL)" ? "%50 MT5 Lot" : orb_plan_tier == "Sadece T1 · Standart (%100 SL)" ? "T1 MT5 Lot" : "T2 MT5 Lot"
+    color  t2LotCol = not hasPx ? HUD_MUTED : pxT2Lot < lot_step ? #ff9800 : #fbc02d
+    color  p50LotCl = not has50P ? HUD_MUTED : px50Lot < lot_step ? #ff9800 : #fdd835
+    hud_row(px_tbl, 9, t2LotKey + " (%" + str.tostring(lot_risk_pct, "#.##") + ")", hasPx ? fmt_lot_hud(pxT2Lot, pxT2Usd) : "-", hasPx ? color.new(t2LotCol, 82) : HUD_BG, t2LotCol, price_size)
+    hud_row(px_tbl, 10, "%50 MT5 Lot (%" + str.tostring(lot_risk_pct, "#.##") + ")", has50P ? fmt_lot_hud(px50Lot, px50Usd) : "-", has50P ? color.new(p50LotCl, 82) : HUD_BG, p50LotCl, price_size)
+
+alertcondition(alertOrbLong, "ORB Long Setup", "NQ/SPX ORB [LONG] confirmed on {{ticker}} ({{interval}})")
+alertcondition(alertOrbShort, "ORB Short Setup", "NQ/SPX ORB [SHORT] confirmed on {{ticker}} ({{interval}})")
+alertcondition(alertJudas, "Judas Flip Setup (V11)", "NQ/SPX [JUDAS FLIP] confirmed on {{ticker}} ({{interval}})")
+alertcondition(smt_condBull, "Bullish SMT (NQ↔SPX)", "Bullish SMT Divergence on {{ticker}} ({{interval}})")
+alertcondition(smt_condBear, "Bearish SMT (NQ↔SPX)", "Bearish SMT Divergence on {{ticker}} ({{interval}})")
+alertcondition(alertPdhlSwp, "PDH/PDL Wick Sweep", "PDH/PDL Wick Sweep on {{ticker}} ({{interval}})")

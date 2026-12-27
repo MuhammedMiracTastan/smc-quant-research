@@ -1,0 +1,440 @@
+// Tarih / Saat: 2026-12-14 22:40 (+03:00)
+
+//@version=6
+indicator("XAU M5 Scalp Sniper [BE + ATR Trail]", "XAU M5 Scalp", true, max_labels_count = 100, max_lines_count = 100, max_boxes_count = 80)
+
+// ── Theme & Helpers ──────────────────────────────────────────────────────────────────────────────
+var color HUD_BG     = color.new(#131722, 16)
+var color HUD_HDR_BG = color.new(#1e222d, 12)
+var color HUD_BORDER = color.new(#363a45, 50)
+var color HUD_MUTED  = color.new(#9598a1, 0)
+var string TZ_NY     = "America/New_York"
+
+get_pos(string s)  => s == "Top Left" ? position.top_left : s == "Top Right" ? position.top_right : s == "Bottom Left" ? position.bottom_left : s == "Middle Right" ? position.middle_right : position.bottom_right
+get_size(string s) => s == "Auto" ? size.auto : s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
+
+// ── Inputs ───────────────────────────────────────────────────────────────────────────────────────
+var string g_CORE = "1. Scalp Core & Session (XAUUSD M5)"
+sess_mode     = input.string("London + NY", "Session Window", options = ["London + NY", "NY Only", "London Only"], group = g_CORE)
+entry_mode    = input.string("FVG Edge", "Limit Entry Level", options = ["FVG Edge", "FVG CE 50%"], group = g_CORE)
+exit_mode     = input.string("Daily EOD (Prop-Safe)", "Session Exit Mode", options = ["Daily EOD (Prop-Safe)", "Friday EOD (L1 Runner)"], group = g_CORE, tooltip = "Daily EOD: 16:30 NY kapanışı (sıfır overnight). Friday EOD: Yalnızca Cuma kapanışında çıkar (6 yıl +$969 ECN kanıtlı)")
+max_tr_sess   = input.int(1, "Max Trades Per Session", minval = 1, maxval = 3, group = g_CORE)
+arm_bars      = input.int(12, "Sweep Arm Window (Bars)", minval = 4, maxval = 30, group = g_CORE)
+lim_exp_bars  = input.int(6, "Limit Order Expiry (Bars)", minval = 2, maxval = 15, group = g_CORE)
+choch_len     = input.int(6, "CHoCH Swing Length", minval = 3, maxval = 15, group = g_CORE)
+fvg_min_atr   = input.float(0.20, "Min FVG Size (x ATR)", minval = 0.05, maxval = 1.0, step = 0.05, group = g_CORE)
+use_d1_align  = input.bool(false, "Require D1 EMA50 Alignment", group = g_CORE)
+
+var string g_RISK = "2. Adaptive SL, BE & ATR Trailing"
+min_sl_usd    = input.float(1.50, "Min SL Floor ($ / Price)", minval = 0.5, maxval = 10.0, step = 0.25, group = g_RISK)
+min_sl_atr    = input.float(1.20, "Min / Max SL (x ATR)", minval = 0.5, maxval = 3.0, step = 0.1, inline = "SLX", group = g_RISK)
+max_sl_atr    = input.float(4.00, "", minval = 1.5, maxval = 8.0, step = 0.25, inline = "SLX", group = g_RISK)
+sl_buf_atr    = input.float(0.20, "SL Wick Buffer (x ATR)", minval = 0.0, maxval = 1.0, step = 0.05, group = g_RISK)
+be_trig_r     = input.float(1.0, "Move SL -> BE at R", minval = 0.5, maxval = 2.0, step = 0.1, group = g_RISK)
+trail_trig_r  = input.float(1.5, "Start ATR Trail at R / Mult", minval = 1.0, maxval = 4.0, step = 0.25, inline = "TRL", group = g_RISK)
+trail_atr_mult = input.float(2.0, "", minval = 0.5, maxval = 4.0, step = 0.25, inline = "TRL", group = g_RISK)
+risk_pct_lbl  = input.float(0.5, "Prop Risk (%) Label", minval = 0.1, maxval = 2.0, step = 0.1, group = g_RISK)
+
+var string g_VIS = "3. Visuals & Scalp HUD"
+show_hud      = input.bool(true, "Show M5 Scalp HUD", group = g_VIS)
+hud_loc       = get_pos(input.string("Bottom Right", "HUD Pos / Size", options = ["Bottom Right", "Bottom Left", "Top Right", "Top Left", "Middle Right"], inline = "HUD1", group = g_VIS))
+hud_size      = get_size(input.string("Tiny", "", options = ["Auto", "Tiny", "Small", "Normal"], inline = "HUD1", group = g_VIS))
+show_pools    = input.bool(true, "Show Liquidity Pools (PDH/PDL & 1H)", group = g_VIS)
+show_kz       = input.bool(true, "Show Asia / London Boxes", group = g_VIS)
+show_plan     = input.bool(true, "Show Live Trade & Trail Plan", group = g_VIS)
+plan_pad_bars = input.int(8, "Forward Projection Pad (Bars)", minval = 2, maxval = 25, group = g_VIS)
+
+// ── Strictly 3 Security Calls (Zero Lookahead · [1] + lookahead_on = Non-Repainting HTF) ─────────
+[pdh, pdl, d1C, d1E50]         = request.security(syminfo.tickerid, "D", [high[1], low[1], close[1], ta.ema(close, 50)[1]], lookahead = barmerge.lookahead_on)
+[h1Hi12, h1Lo12]               = request.security(syminfo.tickerid, "60", [ta.highest(high, 12)[1], ta.lowest(low, 12)[1]], lookahead = barmerge.lookahead_on)
+[h4C, h4E50, h4E200, h4Slp]    = request.security(syminfo.tickerid, "240", [close[1], ta.ema(close, 50)[1], ta.ema(close, 200)[1], ta.ema(close, 50)[1] - ta.ema(close, 50)[4]], lookahead = barmerge.lookahead_on)
+
+// ── Unconditional Core Series ────────────────────────────────────────────────────────────────────
+float safeAtr  = math.max(nz(ta.atr(14), high - low), syminfo.mintick)
+float swHi6    = ta.highest(high[1], choch_len)
+float swLo6    = ta.lowest(low[1], choch_len)
+float recent6L = ta.lowest(low, 6)
+float recent6H = ta.highest(high, 6)
+
+int  dowNy     = dayofweek(time, TZ_NY)
+int  nyHm      = hour(time, TZ_NY) * 60 + minute(time, TZ_NY)
+bool isWkday   = dowNy != dayofweek.saturday and dowNy != dayofweek.sunday
+bool isFri     = dowNy == dayofweek.friday
+bool isNewNyD  = ta.change(time("D", TZ_NY)) != 0
+
+bool inCalcWin = (last_bar_index - bar_index) <= 1200
+
+bool t_asiaBox = nyHm >= 1200
+bool t_ldnBox  = nyHm >= 120 and nyHm < 300
+bool w_ldn     = nyHm >= 150 and nyHm < 360
+bool w_ny      = nyHm >= 510 and nyHm < 720
+
+bool useDailyEod = exit_mode == "Daily EOD (Prop-Safe)"
+bool eodHit      = (isFri and nyHm >= 15 * 60 + 30) or (useDailyEod and nyHm >= 16 * 60 + 30)
+bool eodCutoff   = (isFri and nyHm >= 14 * 60 + 45) or (useDailyEod and nyHm >= 15 * 60 + 45)
+
+bool recentKz   = (last_bar_index - bar_index) <= 900
+bool recentPlan = (last_bar_index - bar_index) <= 500
+
+// ── Causal Session Boxes & Liquidity Pools ───────────────────────────────────────────────────────
+var float asiaHi    = na
+var float asiaLo    = na
+var bool  asiaReady = false
+var float ldnHi     = na
+var float ldnLo     = na
+var bool  ldnReady  = false
+var box   asiaBox   = na
+var box   ldnBox    = na
+var array<box> sessHist = array.new<box>()
+
+if inCalcWin
+    if t_asiaBox
+        if not t_asiaBox[1]
+            asiaHi    := high
+            asiaLo    := low
+            asiaReady := false
+            if show_kz and recentKz
+                asiaBox := box.new(bar_index, high, bar_index + 1, low, border_color = color.new(color.purple, 75), border_width = 1, bgcolor = color.new(color.purple, 92))
+                array.push(sessHist, asiaBox)
+        else
+            asiaHi := math.max(nz(asiaHi, high), high)
+            asiaLo := math.min(nz(asiaLo, low), low)
+            if not na(asiaBox)
+                box.set_top(asiaBox, asiaHi)
+                box.set_bottom(asiaBox, asiaLo)
+                box.set_right(asiaBox, bar_index + 1)
+    else if not na(asiaHi)
+        asiaReady := true
+
+    if t_ldnBox
+        if not t_ldnBox[1]
+            ldnHi    := high
+            ldnLo    := low
+            ldnReady := false
+            if show_kz and recentKz
+                ldnBox := box.new(bar_index, high, bar_index + 1, low, border_color = color.new(color.blue, 75), border_width = 1, bgcolor = color.new(color.blue, 92))
+                array.push(sessHist, ldnBox)
+        else
+            ldnHi := math.max(nz(ldnHi, high), high)
+            ldnLo := math.min(nz(ldnLo, low), low)
+            if not na(ldnBox)
+                box.set_top(ldnBox, ldnHi)
+                box.set_bottom(ldnBox, ldnLo)
+                box.set_right(ldnBox, bar_index + 1)
+    else if not na(ldnHi)
+        ldnReady := true
+
+    while array.size(sessHist) > 8
+        box.delete(array.shift(sessHist))
+
+pool_upd(line ln, label lb, int x1, int x2, float y) =>
+    line.set_xy1(ln, x1, y)
+    line.set_xy2(ln, x2, y)
+    label.set_xy(lb, x2, y)
+
+if show_pools and barstate.islast and not na(pdh) and not na(pdl)
+    var line  pdhLn = line.new(bar_index - 10, pdh, bar_index + 6, pdh, color = color.new(#9598a1, 50), style = line.style_dotted, width = 1)
+    var line  pdlLn = line.new(bar_index - 10, pdl, bar_index + 6, pdl, color = color.new(#9598a1, 50), style = line.style_dotted, width = 1)
+    var label pdhLb = label.new(bar_index + 6, pdh, "PDH", style = label.style_none, textcolor = #9598a1, size = size.tiny)
+    var label pdlLb = label.new(bar_index + 6, pdl, "PDL", style = label.style_none, textcolor = #9598a1, size = size.tiny)
+    pool_upd(pdhLn, pdhLb, math.max(0, bar_index - 60), bar_index + 6, pdh)
+    pool_upd(pdlLn, pdlLb, math.max(0, bar_index - 60), bar_index + 6, pdl)
+
+if show_pools and barstate.islast and not na(h1Hi12) and not na(h1Lo12)
+    var line  h1hLn = line.new(bar_index - 10, h1Hi12, bar_index + 6, h1Hi12, color = color.new(#2962ff, 55), style = line.style_dashed, width = 1)
+    var line  h1lLn = line.new(bar_index - 10, h1Lo12, bar_index + 6, h1Lo12, color = color.new(#2962ff, 55), style = line.style_dashed, width = 1)
+    var label h1hLb = label.new(bar_index + 6, h1Hi12, "1H Hi", style = label.style_none, textcolor = color.new(#2962ff, 25), size = size.tiny)
+    var label h1lLb = label.new(bar_index + 6, h1Lo12, "1H Lo", style = label.style_none, textcolor = color.new(#2962ff, 25), size = size.tiny)
+    pool_upd(h1hLn, h1hLb, math.max(0, bar_index - 45), bar_index + 6, h1Hi12)
+    pool_upd(h1lLn, h1lLb, math.max(0, bar_index - 45), bar_index + 6, h1Lo12)
+
+// ── HTF Alignment & Sweep / CHoCH / FVG Engine ───────────────────────────────────────────────────
+bool h4Ready = not na(h4C) and not na(h4E50) and not na(h4E200) and not na(h4Slp)
+bool d1Ready = not na(d1C) and not na(d1E50)
+bool h4Bull  = h4Ready and h4C > h4E50 and h4E50 > h4E200 and h4Slp > 0.0 and (not use_d1_align or (d1Ready and d1C > d1E50))
+bool h4Bear  = h4Ready and h4C < h4E50 and h4E50 < h4E200 and h4Slp < 0.0 and (not use_d1_align or (d1Ready and d1C < d1E50))
+int  htfBias = h4Bull ? 1 : h4Bear ? -1 : 0
+
+bool inLdnWin = isWkday and (sess_mode == "London + NY" or sess_mode == "London Only") and w_ldn
+bool inNyWin  = isWkday and (sess_mode == "London + NY" or sess_mode == "NY Only") and w_ny
+bool inSess   = inLdnWin or inNyWin
+
+bool bullFvg  = bar_index >= 2 and low > high[2] and (low - high[2]) >= safeAtr * fvg_min_atr and close[1] > open[1]
+bool bearFvg  = bar_index >= 2 and high < low[2] and (low[2] - high) >= safeAtr * fvg_min_atr and close[1] < open[1]
+
+var int    ldnTrades  = 0
+var int    nyTrades   = 0
+var int    armBullEnd = -999
+var int    armBearEnd = -999
+var float  armBullAnc = na
+var float  armBearAnc = na
+var string lastPool   = "NONE"
+
+var bool   plan_active   = false
+var bool   plan_filled   = false
+var bool   plan_beDone   = false
+var bool   plan_trailOn  = false
+var int    plan_dir      = 0
+var int    plan_startBar = -999
+var float  plan_ent      = na
+var float  plan_sl       = na
+var float  plan_beLvl    = na
+var float  plan_tp2Ref   = na
+var float  plan_maxFav   = na
+var float  plan_initDist = na
+var string plan_sessTag  = "-"
+var string plan_poolTag  = "-"
+var string plan_status   = "IDLE"
+var color  plan_stCol    = HUD_MUTED
+
+var array<box>   pBoxes = array.new<box>()
+var array<line>  pLines = array.new<line>()
+var array<label> pLbls  = array.new<label>()
+var line  activeSlLn    = na
+var label activeSlLb    = na
+
+bool alertLong   = false
+bool alertShort  = false
+bool alertBeTrl  = false
+
+plan_setRight(int rightB) =>
+    for b in pBoxes
+        box.set_right(b, rightB)
+    for l in pLines
+        line.set_x2(l, rightB)
+    for lb in pLbls
+        label.set_x(lb, rightB)
+
+calc_scalp_sl(int dirVal, float limPx, float ancExt, float atrVal) =>
+    float minSl = math.max(min_sl_atr * atrVal, min_sl_usd)
+    float maxSl = math.max(max_sl_atr * atrVal, minSl * 1.30)
+    float buf   = sl_buf_atr * atrVal
+    float dist  = dirVal == 1 ? (limPx - (ancExt - buf)) : ((ancExt + buf) - limPx)
+    dist := math.max(dist, minSl)
+    bool  ok    = dist <= maxSl and dist > 0.0
+    float slPx  = dirVal == 1 ? (limPx - dist) : (limPx + dist)
+    [ok, slPx, dist]
+
+if not show_plan and (plan_active or array.size(pBoxes) > 0)
+    for b in pBoxes
+        box.delete(b)
+    for l in pLines
+        line.delete(l)
+    for lb in pLbls
+        label.delete(lb)
+    array.clear(pBoxes)
+    array.clear(pLines)
+    array.clear(pLbls)
+    activeSlLn := na
+    activeSlLb := na
+
+if inCalcWin and barstate.isconfirmed
+    if isNewNyD
+        ldnTrades  := 0
+        nyTrades   := 0
+        armBullEnd := -999
+        armBearEnd := -999
+
+    // ── Manage Open / Pending Scalp Plan ─────────────────────────────────────────────────────────
+    if plan_active and bar_index > plan_startBar
+        bool freezeNow = false
+        if not plan_filled
+            bool expHit = (bar_index - plan_startBar) > lim_exp_bars
+            bool slPre  = (plan_dir == 1 and low <= plan_sl) or (plan_dir == -1 and high >= plan_sl)
+            bool hitLim = low <= plan_ent and high >= plan_ent
+            if expHit
+                plan_status := "EXPIRED"
+                plan_stCol  := HUD_MUTED
+                freezeNow   := true
+            else if slPre
+                plan_status := "INVALID"
+                plan_stCol  := #ff9800
+                freezeNow   := true
+            else if hitLim
+                plan_filled := true
+                plan_maxFav := plan_ent
+                plan_status := "IN TRADE"
+                plan_stCol  := plan_dir == 1 ? #089981 : #f23645
+                if plan_sessTag == "LDN"
+                    ldnTrades += 1
+                else
+                    nyTrades += 1
+        else
+            bool slHit = (plan_dir == 1 and low <= plan_sl) or (plan_dir == -1 and high >= plan_sl)
+            if slHit
+                plan_status := plan_trailOn ? "TRAIL EXIT ★" : plan_beDone ? "BE EXIT" : "SL HIT"
+                plan_stCol  := plan_trailOn ? #00e676 : plan_beDone ? #ff9800 : #f23645
+                freezeNow   := true
+            else if eodHit
+                plan_status := useDailyEod ? "DAILY EOD" : "FRI EOD"
+                plan_stCol  := #2962ff
+                freezeNow   := true
+            else
+                if plan_dir == 1
+                    plan_maxFav := math.max(nz(plan_maxFav, plan_ent), high)
+                else
+                    plan_maxFav := math.min(nz(plan_maxFav, plan_ent), low)
+                float favR  = plan_initDist > 0 ? (plan_dir == 1 ? (plan_maxFav - plan_ent) / plan_initDist : (plan_ent - plan_maxFav) / plan_initDist) : 0.0
+                bool  slChg = false
+                if not plan_beDone and favR >= be_trig_r
+                    float bePx = plan_ent + plan_dir * (5.0 * syminfo.mintick)
+                    if (plan_dir == 1 and bePx > plan_sl) or (plan_dir == -1 and bePx < plan_sl)
+                        plan_sl := bePx
+                        slChg   := true
+                    plan_beDone := true
+                    plan_status := "BE ARMED"
+                    plan_stCol  := #ff9800
+                    alertBeTrl  := true
+                if favR >= trail_trig_r
+                    float trPx = plan_dir == 1 ? (plan_maxFav - trail_atr_mult * safeAtr) : (plan_maxFav + trail_atr_mult * safeAtr)
+                    if (plan_dir == 1 and trPx > plan_sl) or (plan_dir == -1 and trPx < plan_sl)
+                        plan_sl := trPx
+                        slChg   := true
+                    if not plan_trailOn
+                        alertBeTrl := true
+                    plan_trailOn := true
+                    plan_status  := "TRAIL (" + str.tostring(favR, "#.#") + "R)"
+                    plan_stCol   := #00e676
+                if slChg and not na(activeSlLn) and not na(activeSlLb)
+                    color sCol = plan_trailOn ? #00e676 : #ff9800
+                    line.set_y1(activeSlLn, plan_sl)
+                    line.set_y2(activeSlLn, plan_sl)
+                    line.set_color(activeSlLn, sCol)
+                    label.set_y(activeSlLb, plan_sl)
+                    label.set_color(activeSlLb, color.new(sCol, 15))
+                    label.set_textcolor(activeSlLb, color.black)
+                    label.set_text(activeSlLb, (plan_trailOn ? "TRAIL " : "BE ") + str.tostring(plan_sl, format.mintick))
+
+        if freezeNow
+            plan_active := false
+            plan_setRight(bar_index)
+
+    // ── Detect Causal Liquidity Sweep & Trigger M5 CHoCH + FVG ───────────────────────────────────
+    bool swpH1Lo  = not na(h1Lo12) and low < h1Lo12
+    bool swpPdl   = not na(pdl) and low < pdl
+    bool swpAsLo  = asiaReady and not na(asiaLo) and low < asiaLo
+    bool swpLdLo  = ldnReady and not na(ldnLo) and low < ldnLo
+    bool sweepLo  = swpH1Lo or swpPdl or swpAsLo or swpLdLo
+
+    bool swpH1Hi  = not na(h1Hi12) and high > h1Hi12
+    bool swpPdh   = not na(pdh) and high > pdh
+    bool swpAsHi  = asiaReady and not na(asiaHi) and high > asiaHi
+    bool swpLdHi  = ldnReady and not na(ldnHi) and high > ldnHi
+    bool sweepHi  = swpH1Hi or swpPdh or swpAsHi or swpLdHi
+
+    string sessTag  = inLdnWin ? "LDN" : "NY"
+    bool   quotaOk  = inSess and not eodCutoff and ((sessTag == "LDN" and ldnTrades < max_tr_sess) or (sessTag == "NY" and nyTrades < max_tr_sess))
+
+    if quotaOk and not plan_active
+        if h4Bull and sweepLo
+            armBullAnc := bar_index > armBullEnd ? low : math.min(nz(armBullAnc, low), low)
+            armBullEnd := bar_index + arm_bars
+            lastPool   := swpPdl ? "PDL" : swpH1Lo ? "1H Lo" : swpAsLo ? "Asia Lo" : "LDN Lo"
+        if h4Bear and sweepHi
+            armBearAnc := bar_index > armBearEnd ? high : math.max(nz(armBearAnc, high), high)
+            armBearEnd := bar_index + arm_bars
+            lastPool   := swpPdh ? "PDH" : swpH1Hi ? "1H Hi" : swpAsHi ? "Asia Hi" : "LDN Hi"
+
+        int   newDir  = 0
+        float newEnt  = na
+        float newSl   = na
+        float newDist = na
+        string newPool = lastPool
+
+        if h4Bull and bar_index <= armBullEnd and not na(swHi6) and close > swHi6 and bullFvg
+            float candLim = entry_mode == "FVG CE 50%" ? 0.5 * (low + high[2]) : low
+            float anc     = math.min(nz(armBullAnc, recent6L), recent6L)
+            [okB, slB, dB] = calc_scalp_sl(1, candLim, anc, safeAtr)
+            if okB and slB < candLim
+                newDir     := 1
+                newEnt     := candLim
+                newSl      := slB
+                newDist    := dB
+                armBullEnd := -999
+        else if h4Bear and bar_index <= armBearEnd and not na(swLo6) and close < swLo6 and bearFvg
+            float candLimS = entry_mode == "FVG CE 50%" ? 0.5 * (low[2] + high) : high
+            float ancS     = math.max(nz(armBearAnc, recent6H), recent6H)
+            [okS, slS, dS] = calc_scalp_sl(-1, candLimS, ancS, safeAtr)
+            if okS and slS > candLimS
+                newDir     := -1
+                newEnt     := candLimS
+                newSl      := slS
+                newDist    := dS
+                armBearEnd := -999
+
+        if newDir != 0
+            alertLong   := newDir == 1
+            alertShort  := newDir == -1
+            plan_active   := true
+            plan_filled   := false
+            plan_beDone   := false
+            plan_trailOn  := false
+            plan_dir      := newDir
+            plan_startBar := bar_index
+            plan_ent      := newEnt
+            plan_sl       := newSl
+            plan_beLvl    := newEnt + newDir * (newDist * be_trig_r)
+            plan_tp2Ref   := newEnt + newDir * (newDist * 2.0)
+            plan_maxFav   := newEnt
+            plan_initDist := newDist
+            plan_sessTag  := sessTag
+            plan_poolTag  := newPool
+            plan_status   := "WAIT FILL"
+            plan_stCol    := #2962ff
+
+            if show_plan and recentPlan
+                int initR = bar_index + plan_pad_bars
+                array.clear(pBoxes)
+                array.clear(pLines)
+                array.clear(pLbls)
+                color eCol = newDir == 1 ? #089981 : #f23645
+                array.push(pBoxes, box.new(bar_index, math.max(newEnt, newSl), initR, math.min(newEnt, newSl), border_color = color.new(#f23645, 70), bgcolor = color.new(#f23645, 88)))
+                array.push(pBoxes, box.new(bar_index, math.max(newEnt, plan_tp2Ref), initR, math.min(newEnt, plan_tp2Ref), border_color = color.new(eCol, 65), bgcolor = color.new(eCol, 89), text = "SCALP TRAIL ★", text_color = color.new(eCol, 20), text_size = size.tiny, text_halign = text.align_center, text_valign = text.align_center))
+                line  entLn = line.new(bar_index, newEnt, initR, newEnt, color = eCol, width = 2)
+                label entLb = label.new(initR, newEnt, "LIMIT " + str.tostring(newEnt, format.mintick) + " [" + sessTag + " · " + newPool + "]", style = label.style_label_left, color = color.new(eCol, 15), textcolor = color.white, size = size.tiny)
+                line  slLn  = line.new(bar_index, newSl, initR, newSl, color = #f23645, width = 2)
+                label slLb  = label.new(initR, newSl, "SL " + str.tostring(newSl, format.mintick) + " (" + str.tostring(risk_pct_lbl, "#.#") + "% R)", style = label.style_label_left, color = color.new(#f23645, 15), textcolor = color.white, size = size.tiny)
+                line  beLn  = line.new(bar_index, plan_beLvl, initR, plan_beLvl, color = color.new(#ff9800, 20), width = 1, style = line.style_dashed)
+                label beLb  = label.new(initR, plan_beLvl, "BE +" + str.tostring(be_trig_r, "#.#") + "R", style = label.style_label_left, color = color.new(#ff9800, 25), textcolor = color.black, size = size.tiny)
+                line  tpLn  = line.new(bar_index, plan_tp2Ref, initR, plan_tp2Ref, color = color.new(#00e676, 30), width = 1, style = line.style_dotted)
+                label tpLb  = label.new(initR, plan_tp2Ref, "2R Ref", style = label.style_label_left, color = color.new(#00e676, 30), textcolor = color.black, size = size.tiny)
+                array.push(pLines, entLn)
+                array.push(pLines, slLn)
+                array.push(pLines, beLn)
+                array.push(pLines, tpLn)
+                array.push(pLbls, entLb)
+                array.push(pLbls, slLb)
+                array.push(pLbls, beLb)
+                array.push(pLbls, tpLb)
+                activeSlLn := slLn
+                activeSlLb := slLb
+
+if show_plan and plan_active and bar_index > plan_startBar
+    plan_setRight(bar_index + plan_pad_bars)
+
+// ── Compact Dark M5 Scalp HUD ───────────────────────────────────────────────────────────────────
+hud_row(table t, int r, string k, string v, color bg, color fg, string sz) =>
+    table.cell(t, 0, r, k, text_size = sz, bgcolor = HUD_BG, text_color = HUD_MUTED)
+    table.cell(t, 1, r, v, text_size = sz, bgcolor = bg, text_color = fg)
+
+if show_hud and barstate.islast
+    var tbl = table.new(hud_loc, 2, 8, HUD_BG, HUD_BORDER, 1, HUD_BORDER, 1)
+    color hCol = htfBias == 1 ? #089981 : htfBias == -1 ? #f23645 : HUD_MUTED
+    string hTxt = htfBias == 1 ? "✓ 4H BULL" : htfBias == -1 ? "✓ 4H BEAR" : "⏳ 4H FLAT"
+    table.cell(tbl, 0, 0, "XAU M5 SCALP", text_size = hud_size, bgcolor = HUD_HDR_BG, text_color = chart.fg_color)
+    table.cell(tbl, 1, 0, hTxt, text_size = hud_size, bgcolor = HUD_HDR_BG, text_color = hCol)
+    hud_row(tbl, 1, "1. 4H EMA50/200+Slp", hTxt + (use_d1_align ? " + D1" : ""), htfBias != 0 ? color.new(hCol, 86) : HUD_BG, hCol, hud_size)
+    string sessVal = inLdnWin ? ("✓ LDN (" + str.tostring(ldnTrades) + "/" + str.tostring(max_tr_sess) + ")") : inNyWin ? ("✓ NY (" + str.tostring(nyTrades) + "/" + str.tostring(max_tr_sess) + ")") : "⏳ OFF"
+    hud_row(tbl, 2, "2. Session & Quota", sessVal, inSess and not eodCutoff ? color.new(#089981, 86) : HUD_BG, inSess and not eodCutoff ? #089981 : HUD_MUTED, hud_size)
+    bool armedNow = (h4Bull and bar_index <= armBullEnd) or (h4Bear and bar_index <= armBearEnd)
+    hud_row(tbl, 3, "3. Sweep Pool (12b)", armedNow ? ("✓ ARMED · " + lastPool) : "⏳ WAIT", armedNow ? color.new(#089981, 86) : HUD_BG, armedNow ? #089981 : HUD_MUTED, hud_size)
+    bool chFvgOk = (h4Bull and not na(swHi6) and close > swHi6 and bullFvg) or (h4Bear and not na(swLo6) and close < swLo6 and bearFvg)
+    hud_row(tbl, 4, "4. M5 CHoCH + FVG", chFvgOk ? "✓ TRIGGER" : entry_mode, chFvgOk ? color.new(#089981, 86) : HUD_BG, chFvgOk ? #089981 : HUD_MUTED, hud_size)
+    hud_row(tbl, 5, "5. Exit Mode", useDailyEod ? "Daily EOD 16:30" : "Friday EOD (L1)", HUD_BG, #2962ff, hud_size)
+    string slVal = not na(plan_sl) ? (str.tostring(plan_sl, format.mintick) + (plan_trailOn ? " (TRAIL)" : plan_beDone ? " (BE)" : "")) : "-"
+    hud_row(tbl, 6, "6. Active SL / Trail", slVal, plan_trailOn ? color.new(#00e676, 86) : HUD_BG, plan_trailOn ? #00e676 : plan_beDone ? #ff9800 : HUD_MUTED, hud_size)
+    hud_row(tbl, 7, "7. TRADE STATUS", plan_active ? (plan_sessTag + " · " + plan_status) : plan_status, plan_active ? color.new(plan_stCol, 84) : HUD_BG, plan_stCol, hud_size)
+
+alertcondition(alertLong, "XAU M5 Scalp LONG", "XAU M5 Scalp [LONG LIMIT] armed on {{ticker}} ({{interval}})")
+alertcondition(alertShort, "XAU M5 Scalp SHORT", "XAU M5 Scalp [SHORT LIMIT] armed on {{ticker}} ({{interval}})")
+alertcondition(alertBeTrl, "XAU M5 Scalp BE / Trail", "XAU M5 Scalp BE or ATR Trail moved on {{ticker}} ({{interval}})")

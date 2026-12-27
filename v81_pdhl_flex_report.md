@@ -1,0 +1,124 @@
+<!-- Tarih / Saat: 2026-12-10 16:38 (+03:00) -->
+# `V8.1` `PDH / PDL` Flex İyileştirme Ablasyon Raporu (`XAUUSD` & `USTEC`, `M15`)
+
+> **Özellikler:** `F1` = `PDH–PDL %50` Premium/Discount filtresi · `F2` = `2–3` bar `PDH/PDL` Reclaim süpürmesi · `F3a` = `T3` `PDH/PDL` veya `%50 OTE` Limit · `F3b` = `T3` `%50 OTE` Limit. Tüm koşumlar `%1.00` dinamik risk, `$7/lot` ECN + gerçek spread + kayma iledir.
+
+## 1. `XAUUSD M15` (`LON+NY`) — `EOD_ONLY (RR 2.0)`
+| Symbol | Mode | Variant | Tier | SigCnt | AvgSL% | Overnight% | TR_N | TR_Win% | TR_Raw$ | TR_Net$ | TR_PF | TR_DD% | OOS_N | OOS_Win% | OOS_Raw$ | OOS_Net$ | OOS_PF | OOS_DD% | ALL_Net$ | BothPos |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| XAUUSD | EOD_ONLY_RR20 | B0_T2_BASE | T2_STD | 367 | 0.42 | 0.00 | 101 | 45.54 | 1927.88 | 1715.83 | 1.37 | 8.84 | 124 | 50.00 | 1229.23 | 1055.45 | 1.22 | 13.55 | 2771.28 | True |
+| XAUUSD | EOD_ONLY_RR20 | B0_T3FLEX_BASE | T3_FLEX | 685 | 0.41 | 0.00 | 252 | 43.25 | 1685.39 | 942.98 | 1.07 | 12.59 | 249 | 42.97 | 204.72 | -549.34 | 0.95 | 23.34 | 393.64 | False |
+| XAUUSD | EOD_ONLY_RR20 | B0_T3ONLY_BASE | T3_ONLY | 342 | 0.41 | 0.00 | 171 | 43.27 | 327.59 | -194.92 | 0.98 | 11.11 | 148 | 39.19 | -919.27 | -1517.11 | 0.77 | 20.49 | -1712.03 | False |
+| XAUUSD | EOD_ONLY_RR20 | F1_T2_PREMDISC | T2_STD | 204 | 0.40 | 0.00 | 63 | 47.62 | 2021.14 | 1886.62 | 1.64 | 5.40 | 68 | 44.12 | 31.45 | -69.54 | 0.98 | 9.75 | 1817.08 | False |
+| XAUUSD | EOD_ONLY_RR20 | F1_T3FLEX_PREMDISC | T3_FLEX | 377 | 0.39 | 0.00 | 141 | 44.68 | 2699.71 | 2266.24 | 1.29 | 11.02 | 138 | 39.13 | 13.42 | -394.78 | 0.94 | 14.51 | 1871.46 | False |
+| XAUUSD | EOD_ONLY_RR20 | F1_T3ONLY_PREMDISC | T3_ONLY | 183 | 0.39 | 0.00 | 88 | 47.73 | 1498.35 | 1216.93 | 1.27 | 8.39 | 81 | 37.04 | -142.85 | -467.31 | 0.89 | 9.68 | 749.62 | False |
+| XAUUSD | EOD_ONLY_RR20 | F2_T2_MB_PDHL | T2_STD | 367 | 0.42 | 0.00 | 101 | 45.54 | 1927.88 | 1715.83 | 1.37 | 8.84 | 124 | 50.00 | 1229.23 | 1055.45 | 1.22 | 13.55 | 2771.28 | True |
+| XAUUSD | EOD_ONLY_RR20 | F2_T3FLEX_MB_PDHL | T3_FLEX | 685 | 0.41 | 0.00 | 252 | 43.25 | 1685.39 | 942.98 | 1.07 | 12.59 | 249 | 42.97 | 204.72 | -549.34 | 0.95 | 23.34 | 393.64 | False |
+| XAUUSD | EOD_ONLY_RR20 | F3a_T3ONLY_PDHL_OTE | T3_ONLY | 371 | 0.29 | 0.00 | 106 | 43.40 | 1480.23 | 1208.43 | 1.20 | 8.29 | 86 | 36.05 | -1112.15 | -1225.99 | 0.73 | 17.98 | -17.56 | False |
+| XAUUSD | EOD_ONLY_RR20 | F3a_T3FLEX_PDHL_OTE | T3_FLEX | 713 | 0.35 | 0.00 | 193 | 43.52 | 3287.54 | 2792.42 | 1.25 | 7.52 | 194 | 43.81 | 34.98 | -213.17 | 0.97 | 22.43 | 2579.25 | False |
+| XAUUSD | EOD_ONLY_RR20 | F3b_T3ONLY_OTE50 | T3_ONLY | 371 | 0.29 | 0.00 | 105 | 42.86 | 1196.80 | 932.51 | 1.16 | 8.45 | 85 | 37.65 | -1070.75 | -1188.64 | 0.73 | 18.01 | -256.13 | False |
+| XAUUSD | EOD_ONLY_RR20 | C1_T3FLEX_F1_F2 | T3_FLEX | 377 | 0.39 | 0.00 | 141 | 44.68 | 2699.71 | 2266.24 | 1.29 | 11.02 | 138 | 39.13 | 13.42 | -394.78 | 0.94 | 14.51 | 1871.46 | False |
+| XAUUSD | EOD_ONLY_RR20 | C2_T3FLEX_F1_F3a | T3_FLEX | 407 | 0.34 | 0.00 | 113 | 45.13 | 3249.35 | 2948.89 | 1.46 | 9.17 | 114 | 39.47 | -326.24 | -474.45 | 0.92 | 15.81 | 2474.45 | False |
+| XAUUSD | EOD_ONLY_RR20 | C3_T3FLEX_ALL | T3_FLEX | 407 | 0.34 | 0.00 | 113 | 45.13 | 3249.35 | 2948.89 | 1.46 | 9.17 | 114 | 39.47 | -326.24 | -474.45 | 0.92 | 15.81 | 2474.45 | False |
+
+## 2. `XAUUSD M15` (`LON+NY`) — `UNLIMITED (RR 2.5)`
+| Symbol | Mode | Variant | Tier | SigCnt | AvgSL% | Overnight% | TR_N | TR_Win% | TR_Raw$ | TR_Net$ | TR_PF | TR_DD% | OOS_N | OOS_Win% | OOS_Raw$ | OOS_Net$ | OOS_PF | OOS_DD% | ALL_Net$ | BothPos |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| XAUUSD | UNLIMITED_RR25 | B0_T2_BASE | T2_STD | 367 | 0.42 | 46.01 | 98 | 36.73 | 2220.43 | 2008.45 | 1.31 | 10.62 | 115 | 40.00 | 3665.84 | 3518.23 | 1.51 | 16.23 | 5526.68 | True |
+| XAUUSD | UNLIMITED_RR25 | B0_T3FLEX_BASE | T3_FLEX | 685 | 0.41 | 40.09 | 226 | 32.74 | 1416.85 | 816.26 | 1.05 | 17.16 | 228 | 31.58 | 742.01 | 69.52 | 1.00 | 19.27 | 885.78 | True |
+| XAUUSD | UNLIMITED_RR25 | B0_T3ONLY_BASE | T3_ONLY | 342 | 0.41 | 38.93 | 158 | 32.28 | 537.99 | 134.85 | 1.01 | 11.29 | 140 | 25.00 | -1797.75 | -2315.97 | 0.74 | 23.70 | -2181.12 | False |
+| XAUUSD | UNLIMITED_RR25 | F1_T2_PREMDISC | T2_STD | 204 | 0.40 | 42.19 | 63 | 46.03 | 3817.52 | 3700.50 | 1.91 | 6.63 | 65 | 41.54 | 2343.05 | 2239.51 | 1.58 | 9.75 | 5940.01 | True |
+| XAUUSD | UNLIMITED_RR25 | F1_T3FLEX_PREMDISC | T3_FLEX | 377 | 0.39 | 34.83 | 135 | 40.74 | 5727.42 | 5334.01 | 1.51 | 8.96 | 132 | 33.33 | 1269.74 | 884.47 | 1.09 | 10.98 | 6218.48 | True |
+| XAUUSD | UNLIMITED_RR25 | F1_T3ONLY_PREMDISC | T3_ONLY | 183 | 0.39 | 32.32 | 85 | 40.00 | 2847.61 | 2615.18 | 1.47 | 5.93 | 79 | 26.58 | -705.76 | -1014.23 | 0.81 | 14.20 | 1600.95 | False |
+| XAUUSD | UNLIMITED_RR25 | F2_T2_MB_PDHL | T2_STD | 367 | 0.42 | 46.01 | 98 | 36.73 | 2220.43 | 2008.45 | 1.31 | 10.62 | 115 | 40.00 | 3665.84 | 3518.23 | 1.51 | 16.23 | 5526.68 | True |
+| XAUUSD | UNLIMITED_RR25 | F2_T3FLEX_MB_PDHL | T3_FLEX | 685 | 0.41 | 40.09 | 226 | 32.74 | 1416.85 | 816.26 | 1.05 | 17.16 | 228 | 31.58 | 742.01 | 69.52 | 1.00 | 19.27 | 885.78 | True |
+| XAUUSD | UNLIMITED_RR25 | F3a_T3ONLY_PDHL_OTE | T3_ONLY | 371 | 0.29 | 26.46 | 104 | 38.46 | 3732.45 | 3470.94 | 1.47 | 7.95 | 85 | 21.18 | -1944.60 | -2045.60 | 0.63 | 21.40 | 1425.34 | False |
+| XAUUSD | UNLIMITED_RR25 | F3a_T3FLEX_PDHL_OTE | T3_FLEX | 713 | 0.35 | 34.96 | 183 | 36.61 | 5035.46 | 4546.30 | 1.32 | 14.36 | 186 | 32.26 | 847.62 | 618.18 | 1.05 | 23.04 | 5164.48 | True |
+| XAUUSD | UNLIMITED_RR25 | F3b_T3ONLY_OTE50 | T3_ONLY | 371 | 0.29 | 27.81 | 103 | 37.86 | 3626.42 | 3405.38 | 1.47 | 9.38 | 84 | 20.24 | -2129.72 | -2231.40 | 0.60 | 22.54 | 1173.98 | False |
+| XAUUSD | UNLIMITED_RR25 | C1_T3FLEX_F1_F2 | T3_FLEX | 377 | 0.39 | 34.83 | 135 | 40.74 | 5727.42 | 5334.01 | 1.51 | 8.96 | 132 | 33.33 | 1269.74 | 884.47 | 1.09 | 10.98 | 6218.48 | True |
+| XAUUSD | UNLIMITED_RR25 | C2_T3FLEX_F1_F3a | T3_FLEX | 407 | 0.34 | 31.70 | 111 | 44.14 | 7071.58 | 6768.88 | 1.79 | 9.52 | 113 | 32.74 | 918.57 | 752.48 | 1.10 | 14.88 | 7521.36 | True |
+| XAUUSD | UNLIMITED_RR25 | C3_T3FLEX_ALL | T3_FLEX | 407 | 0.34 | 31.70 | 111 | 44.14 | 7071.58 | 6768.88 | 1.79 | 9.52 | 113 | 32.74 | 918.57 | 752.48 | 1.10 | 14.88 | 7521.36 | True |
+
+## 3. `USTEC M15` (`NY_ONLY`) — `EOD_ONLY (RR 2.0)`
+| Symbol | Mode | Variant | Tier | SigCnt | AvgSL% | Overnight% | TR_N | TR_Win% | TR_Raw$ | TR_Net$ | TR_PF | TR_DD% | OOS_N | OOS_Win% | OOS_Raw$ | OOS_Net$ | OOS_PF | OOS_DD% | ALL_Net$ | BothPos |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| USTEC | EOD_ONLY_RR20 | B0_T2_BASE | T2_STD | 239 | 0.54 | 0.00 | 46 | 43.48 | 132.92 | -528.98 | 0.81 | 12.19 | 89 | 38.20 | 521.36 | -320.24 | 0.92 | 13.17 | -849.22 | False |
+| USTEC | EOD_ONLY_RR20 | B0_T3FLEX_BASE | T3_FLEX | 458 | 0.50 | 0.00 | 125 | 32.80 | -1125.79 | -3074.02 | 0.55 | 31.74 | 216 | 44.44 | 2010.08 | -417.19 | 0.96 | 19.25 | -3491.21 | False |
+| USTEC | EOD_ONLY_RR20 | B0_T3ONLY_BASE | T3_ONLY | 239 | 0.49 | 0.00 | 82 | 26.83 | -1397.80 | -2838.18 | 0.40 | 28.46 | 141 | 48.23 | 1782.03 | -70.28 | 0.99 | 13.07 | -2908.46 | False |
+| USTEC | EOD_ONLY_RR20 | F1_T2_PREMDISC | T2_STD | 108 | 0.50 | 0.00 | 22 | 45.45 | 170.19 | -210.11 | 0.84 | 8.26 | 48 | 43.75 | 908.01 | 437.52 | 1.21 | 6.72 | 227.41 | False |
+| USTEC | EOD_ONLY_RR20 | F1_T3FLEX_PREMDISC | T3_FLEX | 233 | 0.47 | 0.00 | 63 | 36.51 | 33.47 | -1251.25 | 0.68 | 13.95 | 120 | 48.33 | 2517.82 | 737.23 | 1.12 | 8.48 | -514.02 | False |
+| USTEC | EOD_ONLY_RR20 | F1_T3ONLY_PREMDISC | T3_ONLY | 129 | 0.45 | 0.00 | 43 | 32.56 | -206.27 | -1180.18 | 0.56 | 11.80 | 79 | 49.37 | 1253.84 | -74.57 | 0.98 | 9.68 | -1254.75 | False |
+| USTEC | EOD_ONLY_RR20 | F2_T2_MB_PDHL | T2_STD | 239 | 0.54 | 0.00 | 46 | 43.48 | 132.92 | -528.98 | 0.81 | 12.19 | 89 | 38.20 | 521.36 | -320.24 | 0.92 | 13.17 | -849.22 | False |
+| USTEC | EOD_ONLY_RR20 | F2_T3FLEX_MB_PDHL | T3_FLEX | 458 | 0.50 | 0.00 | 125 | 32.80 | -1125.79 | -3074.02 | 0.55 | 31.74 | 216 | 44.44 | 2010.08 | -417.19 | 0.96 | 19.25 | -3491.21 | False |
+| USTEC | EOD_ONLY_RR20 | F3a_T3ONLY_PDHL_OTE | T3_ONLY | 250 | 0.32 | 0.00 | 41 | 41.46 | 400.47 | -453.03 | 0.83 | 10.52 | 79 | 41.77 | 1426.97 | 397.70 | 1.09 | 7.28 | -55.33 | False |
+| USTEC | EOD_ONLY_RR20 | F3a_T3FLEX_PDHL_OTE | T3_FLEX | 467 | 0.41 | 0.00 | 85 | 42.35 | 577.31 | -912.29 | 0.83 | 14.85 | 157 | 39.49 | 1482.85 | -274.01 | 0.97 | 14.48 | -1186.29 | False |
+| USTEC | EOD_ONLY_RR20 | F3b_T3ONLY_OTE50 | T3_ONLY | 250 | 0.32 | 0.00 | 42 | 42.86 | 586.90 | -274.10 | 0.90 | 10.05 | 77 | 44.16 | 1580.14 | 542.81 | 1.12 | 8.06 | 268.71 | False |
+| USTEC | EOD_ONLY_RR20 | C1_T3FLEX_F1_F2 | T3_FLEX | 233 | 0.47 | 0.00 | 63 | 36.51 | 33.47 | -1251.25 | 0.68 | 13.95 | 120 | 48.33 | 2517.82 | 737.23 | 1.12 | 8.48 | -514.02 | False |
+| USTEC | EOD_ONLY_RR20 | C2_T3FLEX_F1_F3a | T3_FLEX | 251 | 0.39 | 0.00 | 43 | 39.53 | 81.00 | -776.90 | 0.72 | 11.97 | 92 | 44.57 | 2025.37 | 940.35 | 1.20 | 8.71 | 163.45 | False |
+| USTEC | EOD_ONLY_RR20 | C3_T3FLEX_ALL | T3_FLEX | 251 | 0.39 | 0.00 | 43 | 39.53 | 81.00 | -776.90 | 0.72 | 11.97 | 92 | 44.57 | 2025.37 | 940.35 | 1.20 | 8.71 | 163.45 | False |
+
+## 4. `USTEC M15` (`NY_ONLY`) — `UNLIMITED (RR 2.5)`
+| Symbol | Mode | Variant | Tier | SigCnt | AvgSL% | Overnight% | TR_N | TR_Win% | TR_Raw$ | TR_Net$ | TR_PF | TR_DD% | OOS_N | OOS_Win% | OOS_Raw$ | OOS_Net$ | OOS_PF | OOS_DD% | ALL_Net$ | BothPos |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| USTEC | UNLIMITED_RR25 | B0_T2_BASE | T2_STD | 239 | 0.54 | 41.41 | 44 | 20.45 | -1045.14 | -1610.49 | 0.54 | 19.12 | 84 | 29.76 | -139.89 | -902.21 | 0.84 | 16.41 | -2512.70 | False |
+| USTEC | UNLIMITED_RR25 | B0_T3FLEX_BASE | T3_FLEX | 458 | 0.50 | 39.30 | 116 | 26.72 | -1165.64 | -2727.77 | 0.66 | 31.72 | 197 | 31.98 | 894.49 | -1097.96 | 0.92 | 22.70 | -3825.73 | False |
+| USTEC | UNLIMITED_RR25 | B0_T3ONLY_BASE | T3_ONLY | 239 | 0.49 | 38.79 | 80 | 28.75 | -602.50 | -1916.99 | 0.66 | 24.65 | 134 | 31.34 | 445.13 | -1089.21 | 0.88 | 21.87 | -3006.19 | False |
+| USTEC | UNLIMITED_RR25 | F1_T2_PREMDISC | T2_STD | 108 | 0.50 | 33.33 | 21 | 19.05 | -645.69 | -996.54 | 0.48 | 14.65 | 48 | 33.33 | 533.40 | 64.95 | 1.02 | 8.73 | -931.59 | False |
+| USTEC | UNLIMITED_RR25 | F1_T3FLEX_PREMDISC | T3_FLEX | 233 | 0.47 | 35.80 | 62 | 29.03 | 26.24 | -1206.42 | 0.77 | 19.94 | 114 | 29.82 | -136.96 | -1536.98 | 0.81 | 20.86 | -2743.41 | False |
+| USTEC | UNLIMITED_RR25 | F1_T3ONLY_PREMDISC | T3_ONLY | 129 | 0.45 | 38.66 | 43 | 32.56 | 457.65 | -502.51 | 0.86 | 11.07 | 76 | 25.00 | -1138.68 | -2215.38 | 0.60 | 26.93 | -2717.88 | False |
+| USTEC | UNLIMITED_RR25 | F2_T2_MB_PDHL | T2_STD | 239 | 0.54 | 41.41 | 44 | 20.45 | -1045.14 | -1610.49 | 0.54 | 19.12 | 84 | 29.76 | -139.89 | -902.21 | 0.84 | 16.41 | -2512.70 | False |
+| USTEC | UNLIMITED_RR25 | F2_T3FLEX_MB_PDHL | T3_FLEX | 458 | 0.50 | 39.30 | 116 | 26.72 | -1165.64 | -2727.77 | 0.66 | 31.72 | 197 | 31.98 | 894.49 | -1097.96 | 0.92 | 22.70 | -3825.73 | False |
+| USTEC | UNLIMITED_RR25 | F3a_T3ONLY_PDHL_OTE | T3_ONLY | 250 | 0.32 | 21.01 | 41 | 34.15 | 709.71 | -106.49 | 0.97 | 9.50 | 78 | 32.05 | 575.82 | -383.18 | 0.93 | 11.77 | -489.67 | False |
+| USTEC | UNLIMITED_RR25 | F3a_T3FLEX_PDHL_OTE | T3_FLEX | 467 | 0.41 | 30.57 | 80 | 28.75 | 56.55 | -1200.15 | 0.80 | 16.23 | 149 | 31.54 | 674.25 | -936.52 | 0.91 | 18.26 | -2136.67 | False |
+| USTEC | UNLIMITED_RR25 | F3b_T3ONLY_OTE50 | T3_ONLY | 250 | 0.32 | 20.17 | 42 | 35.71 | 926.68 | 100.58 | 1.03 | 10.41 | 77 | 31.17 | 517.18 | -457.32 | 0.92 | 12.93 | -356.74 | False |
+| USTEC | UNLIMITED_RR25 | C1_T3FLEX_F1_F2 | T3_FLEX | 233 | 0.47 | 35.80 | 62 | 29.03 | 26.24 | -1206.42 | 0.77 | 19.94 | 114 | 29.82 | -136.96 | -1536.98 | 0.81 | 20.86 | -2743.41 | False |
+| USTEC | UNLIMITED_RR25 | C2_T3FLEX_F1_F3a | T3_FLEX | 251 | 0.39 | 28.36 | 42 | 26.19 | -310.24 | -1100.49 | 0.69 | 15.57 | 92 | 33.70 | 1043.75 | 10.00 | 1.00 | 13.59 | -1090.49 | False |
+| USTEC | UNLIMITED_RR25 | C3_T3FLEX_ALL | T3_FLEX | 251 | 0.39 | 28.36 | 42 | 26.19 | -310.24 | -1100.49 | 0.69 | 15.57 | 92 | 33.70 | 1043.75 | 10.00 | 1.00 | 13.59 | -1090.49 | False |
+
+## 5. Karar Tablosu (Her Özellik Kendi Bazeline'ına Karşı · Her İki Dönemde Artış Şartı)
+| Symbol | Mode | Variant | Baseline | dTR_Net$ | dOOS_Net$ | dALL_Net$ | dMaxDD% | Base_BothPos | New_BothPos | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| USTEC | EOD_ONLY_RR20 | F1_T2_PREMDISC | B0_T2_BASE | 318.87 | 757.76 | 1076.62 | -4.91 | False | False | REJECT |
+| USTEC | EOD_ONLY_RR20 | F1_T3FLEX_PREMDISC | B0_T3FLEX_BASE | 1822.77 | 1154.42 | 2977.18 | -17.80 | False | False | REJECT |
+| USTEC | EOD_ONLY_RR20 | F1_T3ONLY_PREMDISC | B0_T3ONLY_BASE | 1658.01 | -4.29 | 1653.71 | -16.65 | False | False | REJECT |
+| USTEC | EOD_ONLY_RR20 | F2_T2_MB_PDHL | B0_T2_BASE | 0.00 | 0.00 | 0.00 | 0.00 | False | False | REJECT |
+| USTEC | EOD_ONLY_RR20 | F2_T3FLEX_MB_PDHL | B0_T3FLEX_BASE | 0.00 | 0.00 | 0.00 | 0.00 | False | False | REJECT |
+| USTEC | EOD_ONLY_RR20 | F3a_T3ONLY_PDHL_OTE | B0_T3ONLY_BASE | 2385.15 | 467.98 | 2853.13 | -17.93 | False | False | REJECT |
+| USTEC | EOD_ONLY_RR20 | F3a_T3FLEX_PDHL_OTE | B0_T3FLEX_BASE | 2161.73 | 143.18 | 2304.91 | -16.89 | False | False | REJECT |
+| USTEC | EOD_ONLY_RR20 | F3b_T3ONLY_OTE50 | B0_T3ONLY_BASE | 2564.08 | 613.09 | 3177.17 | -18.40 | False | False | REJECT |
+| USTEC | EOD_ONLY_RR20 | C1_T3FLEX_F1_F2 | B0_T3FLEX_BASE | 1822.77 | 1154.42 | 2977.18 | -17.80 | False | False | REJECT |
+| USTEC | EOD_ONLY_RR20 | C2_T3FLEX_F1_F3a | B0_T3FLEX_BASE | 2297.12 | 1357.54 | 3654.66 | -19.77 | False | False | REJECT |
+| USTEC | EOD_ONLY_RR20 | C3_T3FLEX_ALL | B0_T3FLEX_BASE | 2297.12 | 1357.54 | 3654.66 | -19.77 | False | False | REJECT |
+| USTEC | UNLIMITED_RR25 | F1_T2_PREMDISC | B0_T2_BASE | 613.94 | 967.16 | 1581.11 | -4.47 | False | False | REJECT |
+| USTEC | UNLIMITED_RR25 | F1_T3FLEX_PREMDISC | B0_T3FLEX_BASE | 1521.34 | -439.02 | 1082.32 | -10.86 | False | False | REJECT |
+| USTEC | UNLIMITED_RR25 | F1_T3ONLY_PREMDISC | B0_T3ONLY_BASE | 1414.48 | -1126.17 | 288.31 | 2.28 | False | False | REJECT |
+| USTEC | UNLIMITED_RR25 | F2_T2_MB_PDHL | B0_T2_BASE | 0.00 | 0.00 | 0.00 | 0.00 | False | False | REJECT |
+| USTEC | UNLIMITED_RR25 | F2_T3FLEX_MB_PDHL | B0_T3FLEX_BASE | 0.00 | 0.00 | 0.00 | 0.00 | False | False | REJECT |
+| USTEC | UNLIMITED_RR25 | F3a_T3ONLY_PDHL_OTE | B0_T3ONLY_BASE | 1810.50 | 706.02 | 2516.52 | -12.88 | False | False | REJECT |
+| USTEC | UNLIMITED_RR25 | F3a_T3FLEX_PDHL_OTE | B0_T3FLEX_BASE | 1527.62 | 161.44 | 1689.06 | -13.46 | False | False | REJECT |
+| USTEC | UNLIMITED_RR25 | F3b_T3ONLY_OTE50 | B0_T3ONLY_BASE | 2017.57 | 631.89 | 2649.46 | -11.72 | False | False | REJECT |
+| USTEC | UNLIMITED_RR25 | C1_T3FLEX_F1_F2 | B0_T3FLEX_BASE | 1521.34 | -439.02 | 1082.32 | -10.86 | False | False | REJECT |
+| USTEC | UNLIMITED_RR25 | C2_T3FLEX_F1_F3a | B0_T3FLEX_BASE | 1627.28 | 1107.96 | 2735.24 | -16.14 | False | False | REJECT |
+| USTEC | UNLIMITED_RR25 | C3_T3FLEX_ALL | B0_T3FLEX_BASE | 1627.28 | 1107.96 | 2735.24 | -16.14 | False | False | REJECT |
+| XAUUSD | EOD_ONLY_RR20 | F1_T2_PREMDISC | B0_T2_BASE | 170.78 | -1124.99 | -954.21 | -3.80 | True | False | REJECT |
+| XAUUSD | EOD_ONLY_RR20 | F1_T3FLEX_PREMDISC | B0_T3FLEX_BASE | 1323.26 | 154.56 | 1477.82 | -8.83 | False | False | REJECT |
+| XAUUSD | EOD_ONLY_RR20 | F1_T3ONLY_PREMDISC | B0_T3ONLY_BASE | 1411.85 | 1049.80 | 2461.65 | -10.81 | False | False | REJECT |
+| XAUUSD | EOD_ONLY_RR20 | F2_T2_MB_PDHL | B0_T2_BASE | 0.00 | 0.00 | 0.00 | 0.00 | True | True | ADOPT-CANDIDATE |
+| XAUUSD | EOD_ONLY_RR20 | F2_T3FLEX_MB_PDHL | B0_T3FLEX_BASE | 0.00 | 0.00 | 0.00 | 0.00 | False | False | REJECT |
+| XAUUSD | EOD_ONLY_RR20 | F3a_T3ONLY_PDHL_OTE | B0_T3ONLY_BASE | 1403.35 | 291.12 | 1694.47 | -2.50 | False | False | REJECT |
+| XAUUSD | EOD_ONLY_RR20 | F3a_T3FLEX_PDHL_OTE | B0_T3FLEX_BASE | 1849.44 | 336.17 | 2185.61 | -0.91 | False | False | REJECT |
+| XAUUSD | EOD_ONLY_RR20 | F3b_T3ONLY_OTE50 | B0_T3ONLY_BASE | 1127.43 | 328.47 | 1455.90 | -2.48 | False | False | REJECT |
+| XAUUSD | EOD_ONLY_RR20 | C1_T3FLEX_F1_F2 | B0_T3FLEX_BASE | 1323.26 | 154.56 | 1477.82 | -8.83 | False | False | REJECT |
+| XAUUSD | EOD_ONLY_RR20 | C2_T3FLEX_F1_F3a | B0_T3FLEX_BASE | 2005.91 | 74.90 | 2080.81 | -7.54 | False | False | REJECT |
+| XAUUSD | EOD_ONLY_RR20 | C3_T3FLEX_ALL | B0_T3FLEX_BASE | 2005.91 | 74.90 | 2080.81 | -7.54 | False | False | REJECT |
+| XAUUSD | UNLIMITED_RR25 | F1_T2_PREMDISC | B0_T2_BASE | 1692.04 | -1278.72 | 413.33 | -6.49 | True | True | REJECT |
+| XAUUSD | UNLIMITED_RR25 | F1_T3FLEX_PREMDISC | B0_T3FLEX_BASE | 4517.75 | 814.95 | 5332.70 | -8.29 | True | True | ADOPT-CANDIDATE |
+| XAUUSD | UNLIMITED_RR25 | F1_T3ONLY_PREMDISC | B0_T3ONLY_BASE | 2480.33 | 1301.74 | 3782.07 | -9.50 | False | False | REJECT |
+| XAUUSD | UNLIMITED_RR25 | F2_T2_MB_PDHL | B0_T2_BASE | 0.00 | 0.00 | 0.00 | 0.00 | True | True | ADOPT-CANDIDATE |
+| XAUUSD | UNLIMITED_RR25 | F2_T3FLEX_MB_PDHL | B0_T3FLEX_BASE | 0.00 | 0.00 | 0.00 | 0.00 | True | True | ADOPT-CANDIDATE |
+| XAUUSD | UNLIMITED_RR25 | F3a_T3ONLY_PDHL_OTE | B0_T3ONLY_BASE | 3336.09 | 270.37 | 3606.46 | -2.29 | False | False | REJECT |
+| XAUUSD | UNLIMITED_RR25 | F3a_T3FLEX_PDHL_OTE | B0_T3FLEX_BASE | 3730.03 | 548.66 | 4278.70 | 3.77 | True | True | REJECT |
+| XAUUSD | UNLIMITED_RR25 | F3b_T3ONLY_OTE50 | B0_T3ONLY_BASE | 3270.53 | 84.57 | 3355.10 | -1.15 | False | False | REJECT |
+| XAUUSD | UNLIMITED_RR25 | C1_T3FLEX_F1_F2 | B0_T3FLEX_BASE | 4517.75 | 814.95 | 5332.70 | -8.29 | True | True | ADOPT-CANDIDATE |
+| XAUUSD | UNLIMITED_RR25 | C2_T3FLEX_F1_F3a | B0_T3FLEX_BASE | 5952.61 | 682.96 | 6635.58 | -4.39 | True | True | ADOPT-CANDIDATE |
+| XAUUSD | UNLIMITED_RR25 | C3_T3FLEX_ALL | B0_T3FLEX_BASE | 5952.61 | 682.96 | 6635.58 | -4.39 | True | True | ADOPT-CANDIDATE |

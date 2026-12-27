@@ -1,0 +1,410 @@
+// Tarih / Saat: 2026-12-04 16:56 (+03:00)
+
+//@version=6
+indicator("XAU Origin Demand/Supply Re-Sweep [V1]", "XAU Origin V1", true, max_labels_count = 80, max_lines_count = 80, max_boxes_count = 80)
+
+// ── Theme & Helpers ──────────────────────────────────────────────────────────────────────────────
+var color HUD_BG     = color.new(#131722, 16)
+var color HUD_HDR_BG = color.new(#1e222d, 12)
+var color HUD_BORDER = color.new(#363a45, 50)
+var color HUD_MUTED  = color.new(#9598a1, 0)
+var string TZ_NY     = "America/New_York"
+
+get_pos(string s) => s == "Top Left" ? position.top_left : s == "Bottom Left" ? position.bottom_left : s == "Bottom Right" ? position.bottom_right : position.top_right
+get_sz(string s)  => s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
+
+// ── Inputs (Ultra-Lightweight: 2 Security Calls Only) ────────────────────────────────────────────
+var string g_ORG = "1. Origin Bölge & Çoklu Temas (Re-Sweep)"
+src_mode      = input.string("Her İkisi (1H + LTF)", "Origin Bölge Kaynağı", options = ["LTF Origin OB", "1H Origin OB", "Her İkisi (1H + LTF)"], group = g_ORG)
+trig_mode     = input.string("Re-Sweep + MSS (Önerilen)", "Giriş Tetikleyicisi", options = ["Re-Sweep + MSS (Önerilen)", "Re-Sweep Reclaim (Hızlı)", "1. Temas + MSS"], group = g_ORG, tooltip = "V7.4 XAU backtesti: Re-Sweep + MSS (4H Strict) M5'te +$4,950 / M15'te +$2,510, 1H Origin Reclaim M15'te +$3,036 üretti")
+htf_mode      = input.string("4H Strict", "HTF Trend Filtresi", options = ["4H Strict", "4H + 1H Strict", "4H No-Counter (Flat OK)", "Kapalı"], group = g_ORG)
+sess_mode     = input.string("Londra + NY (Önerilen)", "Likidite Seansı", options = ["Londra + NY (Önerilen)", "UTC 07:00-17:00", "24/5 (Kapalı)"], group = g_ORG)
+ltf_bos_len   = input.int(12, "LTF Origin Swing / Body (x ATR)", minval = 5, maxval = 25, inline = "LO", group = g_ORG)
+ltf_disp_atr  = input.float(1.00, "", minval = 0.4, maxval = 2.5, step = 0.1, inline = "LO", group = g_ORG)
+h1_disp_atr   = input.float(0.70, "1H Origin Body (x ATR)", minval = 0.3, maxval = 2.0, step = 0.1, group = g_ORG)
+bounce_atr    = input.float(0.50, "1. Temas Sonrası Sekme (x ATR)", minval = 0.2, maxval = 2.0, step = 0.1, group = g_ORG)
+mss_len       = input.int(5, "LTF MSS Uzunluğu (Bar)", minval = 3, maxval = 12, group = g_ORG)
+max_zones_dir = input.int(5, "Yön Başına Maks Aktif Bölge", minval = 2, maxval = 8, group = g_ORG)
+
+var string g_PLAN = "2. Trade Plan & Risk (BE Opsiyonel)"
+plan_enable   = input.bool(true, "Show Trade Plan (Entry / SL / 2R–3R Zone)", group = g_PLAN)
+use_be        = input.bool(false, "Move SL -> BE at R (Kapalı = NOBE Önerilir)", inline = "BE", group = g_PLAN, tooltip = "XAU sıkça Origin kutusunu 2. kez test edip 3R'ye gittiği için varsayılan kapalı (NOBE)")
+be_rr         = input.float(2.0, "", minval = 1.0, maxval = 3.0, step = 0.25, inline = "BE", group = g_PLAN)
+sl_atr_buf    = input.float(0.30, "SL Buffer (x ATR)", minval = 0.0, maxval = 1.0, step = 0.05, group = g_PLAN)
+min_sl_atr    = input.float(0.40, "Min SL (x ATR) / Max %", minval = 0.2, maxval = 2.0, step = 0.1, inline = "SLB", group = g_PLAN)
+max_sl_pct    = input.float(1.50, "", minval = 0.3, maxval = 4.0, step = 0.1, inline = "SLB", group = g_PLAN)
+tp1_rr        = input.float(2.0, "Hold Zone Min / Max (R)", minval = 1.0, maxval = 4.0, step = 0.25, inline = "TP", group = g_PLAN)
+tp2_rr        = input.float(3.0, "", minval = 1.5, maxval = 6.0, step = 0.25, inline = "TP", group = g_PLAN)
+pad_bars      = input.int(6, "Plan Projeksiyonu (Bar)", minval = 2, maxval = 25, group = g_PLAN)
+risk_pct      = input.float(1.0, "Risk (%) Etiketi", minval = 0.1, maxval = 5.0, step = 0.1, group = g_PLAN)
+
+var string g_VIS = "3. Görünüm & HUD"
+show_zones    = input.bool(true, "Origin Demand / Supply Kutularını Çiz", group = g_VIS)
+show_tap1_lbl = input.bool(true, "1. Temas Noktasını İşaretle (1.T)", group = g_VIS)
+hud_enable    = input.bool(true, "Boş Köşede Origin HUD Göster", group = g_VIS)
+hud_pos       = get_pos(input.string("Top Right", "HUD Konum / Boyut", options = ["Top Right", "Top Left", "Bottom Right", "Bottom Left"], inline = "HD", group = g_VIS))
+hud_sz        = get_sz(input.string("Tiny", "", options = ["Tiny", "Small", "Normal"], inline = "HD", group = g_VIS))
+
+// ── Strictly 2 Security Calls (Zero Lookahead, Minimum Compute) ──────────────────────────────────
+[h1T1, h1O1, h1H1, h1L1, h1C1, h1O2, h1H2, h1L2, h1C2, h1O3, h1H3, h1L3, h1C3, h1Atr1, h1SwgHi, h1SwgLo, h1E20, h1E50] = request.security(
+     syminfo.tickerid,
+     "60",
+     [time[1], open[1], high[1], low[1], close[1], open[2], high[2], low[2], close[2], open[3], high[3], low[3], close[3], ta.atr(14)[1], ta.highest(high, 8)[2], ta.lowest(low, 8)[2], ta.ema(close, 20)[1], ta.ema(close, 50)[1]],
+     lookahead = barmerge.lookahead_off)
+
+[h4C, h4E20, h4E50] = request.security(
+     syminfo.tickerid,
+     "240",
+     [close[1], ta.ema(close, 20)[1], ta.ema(close, 50)[1]],
+     lookahead = barmerge.lookahead_off)
+
+// ── Unconditional Fast LTF Series ────────────────────────────────────────────────────────────────
+float safeAtr   = math.max(nz(ta.atr(14), high - low), syminfo.mintick)
+float ltfSwgHi  = ta.highest(high[1], ltf_bos_len)
+float ltfSwgLo  = ta.lowest(low[1], ltf_bos_len)
+float mssHi     = ta.highest(high[1], mss_len)
+float mssLo     = ta.lowest(low[1], mss_len)
+bool  isWkday   = dayofweek(time, TZ_NY) != dayofweek.saturday and dayofweek(time, TZ_NY) != dayofweek.sunday
+bool  inLonNy   = isWkday and (not na(time("", "0200-0500", TZ_NY)) or not na(time("", "0830-1300", TZ_NY)))
+bool  inUtc0717 = isWkday and not na(time("", "0700-1700", "UTC"))
+bool  sessOk    = sess_mode == "24/5 (Kapalı)" ? isWkday : sess_mode == "UTC 07:00-17:00" ? inUtc0717 : inLonNy
+bool  recentWin = (last_bar_index - bar_index) <= 600
+
+int   h4Bias = (not na(h4C) and not na(h4E20) and not na(h4E50)) ? (h4E20 > h4E50 and h4C > h4E50 ? 1 : h4E20 < h4E50 and h4C < h4E50 ? -1 : 0) : 0
+int   h1Bias = (not na(h1C1) and not na(h1E20) and not na(h1E50)) ? (h1E20 > h1E50 and h1C1 > h1E50 ? 1 : h1E20 < h1E50 and h1C1 < h1E50 ? -1 : 0) : 0
+bool  hLongOk  = htf_mode == "4H + 1H Strict" ? (h4Bias == 1 and h1Bias == 1) : htf_mode == "4H Strict" ? (h4Bias == 1) : htf_mode == "4H No-Counter (Flat OK)" ? (h4Bias != -1) : true
+bool  hShortOk = htf_mode == "4H + 1H Strict" ? (h4Bias == -1 and h1Bias == -1) : htf_mode == "4H Strict" ? (h4Bias == -1) : htf_mode == "4H No-Counter (Flat OK)" ? (h4Bias != 1) : true
+
+// ── Per-Zone Origin Demand / Supply Arrays ───────────────────────────────────────────────────────
+var int   lastH1Time = na
+var array<box>   zBoxes    = array.new<box>()
+var array<float> zTops     = array.new<float>()
+var array<float> zBots     = array.new<float>()
+var array<int>   zDirs     = array.new<int>()
+var array<string> zSrcs    = array.new<string>()
+var array<bool>  zTap1Done = array.new<bool>()
+var array<int>   zTap1Bar  = array.new<int>()
+var array<float> zTap1Ext  = array.new<float>()
+var array<bool>  zBounced  = array.new<bool>()
+var array<int>   zRswpBar  = array.new<int>()
+var array<float> zTap2Ext  = array.new<float>()
+var array<bool>  zFired    = array.new<bool>()
+var array<box>   zHist     = array.new<box>()
+var array<label> tap1Lbls  = array.new<label>()
+
+add_origin(int d, float zt, float zb, string srcTag) =>
+    if not na(zt) and not na(zb) and zt > zb
+        color col = d == 1 ? #00bcd4 : #ab47bc
+        box nb = na
+        if show_zones and recentWin
+            string lbl = srcTag + (d == 1 ? " DEMAND" : " SUPPLY")
+            nb := box.new(bar_index, zt, bar_index + 4, zb, border_color = color.new(col, 35), border_width = 1, bgcolor = color.new(col, 86), text = lbl, text_color = color.new(col, 15), text_size = size.tiny, text_halign = text.align_right)
+            array.push(zHist, nb)
+        array.push(zBoxes, nb)
+        array.push(zTops, zt)
+        array.push(zBots, zb)
+        array.push(zDirs, d)
+        array.push(zSrcs, srcTag)
+        array.push(zTap1Done, false)
+        array.push(zTap1Bar, -999)
+        array.push(zTap1Ext, na)
+        array.push(zBounced, false)
+        array.push(zRswpBar, -999)
+        array.push(zTap2Ext, na)
+        array.push(zFired, false)
+        int dCnt = 0
+        for idx = 0 to array.size(zDirs) - 1
+            if array.get(zDirs, idx) == d
+                dCnt += 1
+        if dCnt > max_zones_dir
+            for idx = 0 to array.size(zDirs) - 1
+                if array.get(zDirs, idx) == d
+                    box ob = array.remove(zBoxes, idx)
+                    array.remove(zTops, idx)
+                    array.remove(zBots, idx)
+                    array.remove(zDirs, idx)
+                    array.remove(zSrcs, idx)
+                    array.remove(zTap1Done, idx)
+                    array.remove(zTap1Bar, idx)
+                    array.remove(zTap1Ext, idx)
+                    array.remove(zBounced, idx)
+                    array.remove(zRswpBar, idx)
+                    array.remove(zTap2Ext, idx)
+                    array.remove(zFired, idx)
+                    if not na(ob)
+                        box.set_right(ob, bar_index)
+                        box.set_bgcolor(ob, color.new(color.gray, 95))
+                        box.set_border_color(ob, color.new(color.gray, 90))
+                    break
+
+while array.size(zHist) > 20
+    box.delete(array.shift(zHist))
+while array.size(tap1Lbls) > 12
+    label.delete(array.shift(tap1Lbls))
+
+bool use1H  = src_mode == "1H Origin OB" or src_mode == "Her İkisi (1H + LTF)"
+bool useLtf = src_mode == "LTF Origin OB" or src_mode == "Her İkisi (1H + LTF)"
+
+if barstate.isconfirmed
+    if use1H and not na(h1T1) and (na(lastH1Time) or h1T1 != lastH1Time)
+        lastH1Time := h1T1
+        float a1 = nz(h1Atr1, safeAtr * 2.0)
+        if not na(h1SwgHi) and h1C1 > h1SwgHi and (h1C1 - h1O1) >= a1 * h1_disp_atr
+            if h1C2 < h1O2
+                add_origin(1, h1H2, h1L2, "1H")
+            else if h1C3 < h1O3
+                add_origin(1, h1H3, h1L3, "1H")
+        if not na(h1SwgLo) and h1C1 < h1SwgLo and (h1O1 - h1C1) >= a1 * h1_disp_atr
+            if h1C2 > h1O2
+                add_origin(-1, h1H2, h1L2, "1H")
+            else if h1C3 > h1O3
+                add_origin(-1, h1H3, h1L3, "1H")
+
+    if useLtf and bar_index >= ltf_bos_len + 4
+        if close > ltfSwgHi and (close - open) >= safeAtr * ltf_disp_atr
+            if close[1] < open[1]
+                add_origin(1, high[1], low[1], "LTF")
+            else if close[2] < open[2]
+                add_origin(1, high[2], low[2], "LTF")
+            else if close[3] < open[3]
+                add_origin(1, high[3], low[3], "LTF")
+        if close < ltfSwgLo and (open - close) >= safeAtr * ltf_disp_atr
+            if close[1] > open[1]
+                add_origin(-1, high[1], low[1], "LTF")
+            else if close[2] > open[2]
+                add_origin(-1, high[2], low[2], "LTF")
+            else if close[3] > open[3]
+                add_origin(-1, high[3], low[3], "LTF")
+
+// ── State Machine + Trigger Selection ────────────────────────────────────────────────────────────
+int    sigDir     = 0
+string sigSrc     = ""
+string sigTag     = ""
+float  sigSl      = na
+int    bullZones  = 0
+int    bearZones  = 0
+int    waitingRsw = 0
+
+if barstate.isconfirmed
+    int idx = array.size(zBoxes) - 1
+    while idx >= 0
+        box    zb    = array.get(zBoxes, idx)
+        float  zt    = array.get(zTops, idx)
+        float  zbPx  = array.get(zBots, idx)
+        int    zd    = array.get(zDirs, idx)
+        string zs    = array.get(zSrcs, idx)
+        bool   inv   = (zd == 1 and close < zbPx) or (zd == -1 and close > zt)
+        if inv
+            if not na(zb)
+                box.set_right(zb, bar_index)
+                box.set_bgcolor(zb, color.new(color.gray, 95))
+                box.set_border_color(zb, color.new(color.gray, 90))
+            array.remove(zBoxes, idx)
+            array.remove(zTops, idx)
+            array.remove(zBots, idx)
+            array.remove(zDirs, idx)
+            array.remove(zSrcs, idx)
+            array.remove(zTap1Done, idx)
+            array.remove(zTap1Bar, idx)
+            array.remove(zTap1Ext, idx)
+            array.remove(zBounced, idx)
+            array.remove(zRswpBar, idx)
+            array.remove(zTap2Ext, idx)
+            array.remove(zFired, idx)
+        else
+            if zd == 1
+                bullZones += 1
+            else
+                bearZones += 1
+            if not na(zb)
+                box.set_right(zb, bar_index + 4)
+
+            bool  t1d   = array.get(zTap1Done, idx)
+            int   t1b   = array.get(zTap1Bar, idx)
+            float t1e   = array.get(zTap1Ext, idx)
+            bool  bnc   = array.get(zBounced, idx)
+            int   rsb   = array.get(zRswpBar, idx)
+            float t2e   = array.get(zTap2Ext, idx)
+            bool  fired = array.get(zFired, idx)
+            bool  touch = low <= zt and high >= zbPx
+
+            if touch
+                if not t1d
+                    t1d := true
+                    t1b := bar_index
+                    t1e := zd == 1 ? low : high
+                    array.set(zTap1Done, idx, true)
+                    array.set(zTap1Bar, idx, t1b)
+                    array.set(zTap1Ext, idx, t1e)
+                    if show_tap1_lbl and recentWin
+                        array.push(tap1Lbls, label.new(bar_index, zd == 1 ? low : high, "1.T", style = label.style_none, textcolor = color.new(zd == 1 ? #00bcd4 : #ab47bc, 30), size = size.tiny, yloc = zd == 1 ? yloc.belowbar : yloc.abovebar))
+                else if bnc and ((zd == 1 and low < t1e) or (zd == -1 and high > t1e))
+                    rsb := bar_index
+                    t2e := zd == 1 ? math.min(low, zbPx) : math.max(high, zt)
+                    t1e := zd == 1 ? low : high
+                    array.set(zRswpBar, idx, rsb)
+                    array.set(zTap2Ext, idx, t2e)
+                    array.set(zTap1Ext, idx, t1e)
+                    if trig_mode == "Re-Sweep Reclaim (Hızlı)" and not fired and ((zd == 1 and close > open and (close - open) >= 0.25 * safeAtr) or (zd == -1 and close < open and (open - close) >= 0.25 * safeAtr))
+                        float cSl = zd == 1 ? (t2e - safeAtr * sl_atr_buf) : (t2e + safeAtr * sl_atr_buf)
+                        bool hOk = zd == 1 ? hLongOk : hShortOk
+                        if sigDir == 0 and sessOk and hOk
+                            sigDir := zd
+                            sigSrc := zs
+                            sigTag := "[" + zs + " RE-SWEEP ★]"
+                            sigSl  := cSl
+                            array.set(zFired, idx, true)
+
+            if t1d and not bnc and (bar_index - t1b) >= 2
+                if (zd == 1 and high >= t1e + safeAtr * bounce_atr) or (zd == -1 and low <= t1e - safeAtr * bounce_atr)
+                    bnc := true
+                    array.set(zBounced, idx, true)
+
+            if t1d and not array.get(zFired, idx)
+                waitingRsw += 1
+
+            if not array.get(zFired, idx) and sigDir == 0 and sessOk and (zd == 1 ? hLongOk : hShortOk)
+                if trig_mode == "Re-Sweep + MSS (Önerilen)" and rsb >= 0 and (bar_index - rsb) <= 8
+                    bool mssHit = zd == 1 ? (close > open and close > mssHi) : (close < open and close < mssLo)
+                    if mssHit
+                        sigDir := zd
+                        sigSrc := zs
+                        sigTag := "[" + zs + " RE-SWEEP+MSS ★]"
+                        sigSl  := zd == 1 ? (t2e - safeAtr * sl_atr_buf) : (t2e + safeAtr * sl_atr_buf)
+                        array.set(zFired, idx, true)
+                else if trig_mode == "1. Temas + MSS" and (bar_index - t1b) >= 1 and (bar_index - t1b) <= 12
+                    bool mssT1 = zd == 1 ? (close > open and close > mssHi) : (close < open and close < mssLo)
+                    if mssT1
+                        float anc = zd == 1 ? math.min(t1e, zbPx) : math.max(t1e, zt)
+                        sigDir := zd
+                        sigSrc := zs
+                        sigTag := "[" + zs + " 1.TEMAS+MSS]"
+                        sigSl  := zd == 1 ? (anc - safeAtr * sl_atr_buf) : (anc + safeAtr * sl_atr_buf)
+                        array.set(zFired, idx, true)
+        idx -= 1
+
+// ── Trade Plan Engine (NOBE Default) ─────────────────────────────────────────────────────────────
+plan_lvl(int b1, int b2, float px, color col, int lw, bool dashed, string ltxt, color tcol, array<line> ls, array<label> lbs) =>
+    array.push(ls, line.new(b1, px, b2, px, color = col, width = lw, style = dashed ? line.style_dashed : line.style_solid))
+    array.push(lbs, label.new(b2, px, ltxt, style = label.style_label_left, color = color.new(col, 15), textcolor = tcol, size = size.tiny))
+
+plan_setRight(int rb, array<box> bs, array<line> ls, array<label> lbs) =>
+    for b in bs
+        box.set_right(b, rb)
+    for l in ls
+        line.set_x2(l, rb)
+    for lb in lbs
+        label.set_x(lb, rb)
+
+var int    pDir     = 0
+var bool   pActive  = false
+var bool   pBeHit   = false
+var int    pStart   = -999
+var string pStatus  = "BEKLİYOR"
+var string pTagLast = "YOK"
+var color  pStCol   = HUD_MUTED
+var array<float> pLvls  = array.new<float>(6, na)
+var array<box>   pBoxes = array.new<box>()
+var array<line>  pLines = array.new<line>()
+var array<label> pLbls  = array.new<label>()
+
+bool alertLong  = false
+bool alertShort = false
+
+if barstate.isconfirmed
+    if plan_enable and pActive and bar_index > pStart
+        bool  frz = false
+        float pE  = array.get(pLvls, 0)
+        float pS  = array.get(pLvls, 1)
+        float pB  = array.get(pLvls, 2)
+        float pT1 = array.get(pLvls, 3)
+        float pT2 = array.get(pLvls, 4)
+        float eff = use_be and pBeHit ? pE : pS
+        if (pDir == 1 and low <= eff) or (pDir == -1 and high >= eff)
+            pStatus := use_be and pBeHit ? "BE EXIT" : "SL HIT"
+            pStCol  := use_be and pBeHit ? #ff9800 : #f23645
+            frz     := true
+        else if (pDir == 1 and high >= pT2) or (pDir == -1 and low <= pT2)
+            pStatus := "3R HIT ★"
+            pStCol  := pDir == 1 ? #00e5ff : #e040fb
+            frz     := true
+        else if (pDir == 1 and high >= pT1) or (pDir == -1 and low <= pT1)
+            pBeHit  := true
+            pStatus := "2R–3R ZONE"
+            pStCol  := pDir == 1 ? #00e5ff : #e040fb
+        else if use_be and not pBeHit and ((pDir == 1 and high >= pB) or (pDir == -1 and low <= pB))
+            pBeHit  := true
+            pStatus := "BE ARMED"
+            pStCol  := #2962ff
+        if frz
+            pActive := false
+            plan_setRight(bar_index, pBoxes, pLines, pLbls)
+
+    if sigDir != 0 and not na(sigSl)
+        float rd = sigDir == 1 ? (close - sigSl) : (sigSl - close)
+        float slPct = close > 0 ? (rd / close) * 100.0 : 999.0
+        if rd >= safeAtr * min_sl_atr and slPct <= max_sl_pct
+            alertLong  := sigDir == 1
+            alertShort := sigDir == -1
+            pTagLast   := sigTag
+            if plan_enable
+                if pActive
+                    plan_setRight(bar_index, pBoxes, pLines, pLbls)
+                float tp1V = close + sigDir * rd * tp1_rr
+                float tp2V = close + sigDir * rd * tp2_rr
+                float beV  = close + sigDir * rd * be_rr
+                color mCol = sigDir == 1 ? #00bcd4 : #ab47bc
+                color hCol = sigDir == 1 ? #00e5ff : #e040fb
+                pDir    := sigDir
+                pActive := true
+                pBeHit  := false
+                pStart  := bar_index
+                pStatus := "IN TRADE"
+                pStCol  := mCol
+                array.set(pLvls, 0, close)
+                array.set(pLvls, 1, sigSl)
+                array.set(pLvls, 2, beV)
+                array.set(pLvls, 3, tp1V)
+                array.set(pLvls, 4, tp2V)
+                array.set(pLvls, 5, slPct)
+                if recentWin
+                    int iR = bar_index + pad_bars
+                    array.clear(pBoxes)
+                    array.clear(pLines)
+                    array.clear(pLbls)
+                    array.push(pBoxes, box.new(bar_index, math.max(close, sigSl), iR, math.min(close, sigSl), border_color = color.new(#f23645, 70), bgcolor = color.new(#f23645, 88)))
+                    array.push(pBoxes, box.new(bar_index, math.max(close, tp1V), iR, math.min(close, tp1V), border_color = color.new(mCol, 72), bgcolor = color.new(mCol, 90)))
+                    array.push(pBoxes, box.new(bar_index, math.max(tp1V, tp2V), iR, math.min(tp1V, tp2V), border_color = color.new(hCol, 40), bgcolor = color.new(hCol, 78), text = "ORIGIN 2R–3R ★", text_color = color.new(hCol, 15), text_size = size.tiny, text_halign = text.align_center, text_valign = text.align_center))
+                    plan_lvl(bar_index, iR, close, mCol, 2, false, "ENTRY " + str.tostring(close, format.mintick) + " " + sigTag, sigDir == 1 ? color.black : color.white, pLines, pLbls)
+                    plan_lvl(bar_index, iR, sigSl, #f23645, 2, false, "SL -" + str.tostring(slPct, "#.##") + "% (" + str.tostring(risk_pct, "#.#") + "% R)", color.white, pLines, pLbls)
+                    if use_be
+                        plan_lvl(bar_index, iR, beV, color.new(#ff9800, 20), 1, true, "BE +" + str.tostring(be_rr, "#.#") + "R", color.white, pLines, pLbls)
+                    plan_lvl(bar_index, iR, tp1V, mCol, 1, true, str.tostring(tp1_rr, "#.#") + "R", sigDir == 1 ? color.black : color.white, pLines, pLbls)
+                    plan_lvl(bar_index, iR, tp2V, hCol, 2, false, str.tostring(tp2_rr, "#.#") + "R ★", color.black, pLines, pLbls)
+
+if plan_enable and pActive and bar_index > pStart
+    plan_setRight(bar_index + pad_bars, pBoxes, pLines, pLbls)
+
+// ── Empty-Space Origin HUD ───────────────────────────────────────────────────────────────────────
+if hud_enable and barstate.islast
+    var table tbl = table.new(hud_pos, 2, 6, HUD_BG, HUD_BORDER, 1, HUD_BORDER, 1)
+    string h4S  = h4Bias == 1 ? "BULL" : h4Bias == -1 ? "BEAR" : "FLAT"
+    string h1S  = h1Bias == 1 ? "BULL" : h1Bias == -1 ? "BEAR" : "FLAT"
+    string phTx = pActive ? "2. RE-SWEEP ★ AKTİF" : waitingRsw > 0 ? ("RE-SWEEP BEKLENİYOR (" + str.tostring(waitingRsw) + ")") : "1. TEMAS BEKLENİYOR"
+    color  phCl = pActive ? pStCol : waitingRsw > 0 ? #ff9800 : HUD_MUTED
+    string mdTx = (trig_mode == "Re-Sweep + MSS (Önerilen)" ? "RESWEEP+MSS" : trig_mode == "Re-Sweep Reclaim (Hızlı)" ? "RECLAIM" : "1.TEMAS+MSS") + " · " + (use_be ? "BE +" + str.tostring(be_rr, "#.#") + "R" : "NOBE")
+    table.cell(tbl, 0, 0, "ORIGIN RE-SWEEP PANELİ", text_size = hud_sz, bgcolor = HUD_HDR_BG, text_color = chart.fg_color)
+    table.cell(tbl, 1, 0, htf_mode, text_size = hud_sz, bgcolor = HUD_HDR_BG, text_color = #00bcd4)
+    table.cell(tbl, 0, 1, "4H / 1H Trend", text_size = hud_sz, bgcolor = HUD_BG, text_color = HUD_MUTED)
+    table.cell(tbl, 1, 1, h4S + " / " + h1S, text_size = hud_sz, bgcolor = HUD_BG, text_color = h4Bias == 1 ? #00bcd4 : h4Bias == -1 ? #ab47bc : HUD_MUTED)
+    table.cell(tbl, 0, 2, "Aktif Origin Bölge", text_size = hud_sz, bgcolor = HUD_BG, text_color = HUD_MUTED)
+    table.cell(tbl, 1, 2, "DEMAND: " + str.tostring(bullZones) + " · SUPPLY: " + str.tostring(bearZones), text_size = hud_sz, bgcolor = HUD_BG, text_color = chart.fg_color)
+    table.cell(tbl, 0, 3, "Bölge Aşaması", text_size = hud_sz, bgcolor = HUD_BG, text_color = HUD_MUTED)
+    table.cell(tbl, 1, 3, phTx, text_size = hud_sz, bgcolor = color.new(phCl, 86), text_color = phCl)
+    table.cell(tbl, 0, 4, "Mod & Çıkış", text_size = hud_sz, bgcolor = HUD_BG, text_color = HUD_MUTED)
+    table.cell(tbl, 1, 4, mdTx, text_size = hud_sz, bgcolor = HUD_BG, text_color = use_be ? #ff9800 : #089981)
+    table.cell(tbl, 0, 5, "Son Plan / Durum", text_size = hud_sz, bgcolor = HUD_BG, text_color = HUD_MUTED)
+    table.cell(tbl, 1, 5, pTagLast + " · " + pStatus, text_size = hud_sz, bgcolor = pActive ? color.new(pStCol, 86) : HUD_BG, text_color = pStCol)
+
+alertcondition(alertLong, "Origin Demand Re-Sweep LONG", "XAU Origin Demand Re-Sweep LONG on {{ticker}} ({{interval}})")
+alertcondition(alertShort, "Origin Supply Re-Sweep SHORT", "XAU Origin Supply Re-Sweep SHORT on {{ticker}} ({{interval}})")

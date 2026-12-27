@@ -1,0 +1,392 @@
+// Tarih / Saat: 2026-12-18 23:48 (+03:00)
+
+//@version=6
+indicator("SMC XAU Intraday Swing [V1]", "XAU SwgV1", true, max_labels_count = 120, max_lines_count = 120, max_boxes_count = 100)
+
+// ── Sabitler ve Tema ─────────────────────────────────────────────────────────────────────────────
+var color HUD_BG     = color.new(#131722, 14)
+var color HUD_HDR_BG = color.new(#1e222d, 10)
+var color HUD_BORDER = color.new(#363a45, 45)
+var color HUD_MUTED  = color.new(#9598a1, 0)
+var string TZ_NY     = "America/New_York"
+
+get_tbl_pos(string s) => s == "Top Left" ? position.top_left : s == "Top Right" ? position.top_right : s == "Bottom Left" ? position.bottom_left : s == "Middle Right" ? position.middle_right : position.bottom_right
+get_sz(string s) => s == "Auto" ? size.auto : s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
+
+// ── 1. V14-Kanıtlı Sabah Swing Motoru (SW2 Judas Reclaim) ────────────────────────────────────────
+var string g_SWG = "1. V14 Sabah Swing Ayarları (Günde Max 1)"
+bias_mode     = input.string("3'te 2 Oylama (4H+1H+Mid · V14 Lider)", "Sabah Bias Modu", options = ["3'te 2 Oylama (4H+1H+Mid · V14 Lider)", "1H + Midnight", "4H + 1H", "4H + Midnight"], group = g_SWG, tooltip = "V14 Kazananı: '3'te 2 Oylama' (SW2_EQ50): N=83, Win %39.8, PF 2.39, ALL_Net $7,671 (%0.5 DD %5.37, 6/6 yıl).")
+win_mode      = input.string("02:00-05:00 NY (London · V14 Lider)", "Sabah Giriş Penceresi (NY)", options = ["02:00-05:00 NY (London · V14 Lider)", "00:00-05:00 NY (Midnight+London)"], group = g_SWG)
+entry_mode    = input.string("Mum %50 Limit (EQ50 · PF 2.39)", "SW2 Giriş Tipi", options = ["Mum %50 Limit (EQ50 · PF 2.39)", "Kapanış (CLS · Daha Çok İşlem)"], group = g_SWG, tooltip = "EQ50: N=83, PF 2.39, %0.5 DD %5.37. CLS + 00:00-05:00 NY + 10:00 NY çıkışı: N=165, PF 1.55, %0.5 DD %6.67.")
+use_h1_spread = input.bool(true, "Anti-Yatay: |1H EMA20-50| >= 0.15x ATR_1H", group = g_SWG)
+use_h1_ker    = input.bool(false, "Ek Anti-Yatay: 1H KER(10) >= 0.20 (Sert)", group = g_SWG)
+lim_bars      = input.int(6, "EQ50 Limit Geçerlilik (Bar)", minval = 3, maxval = 12, group = g_SWG)
+
+// ── 2. Swing SL & Akşam Çıkış Yönetimi ───────────────────────────────────────────────────────────
+var string g_EXIT = "2. Swing SL & Akşam Çıkış Saati"
+sl_mode       = input.string("0.85x ATR_1H (V14 Lider)", "Swing Stop Genişliği", options = ["0.85x ATR_1H (V14 Lider)", "1.00x ATR_1H (DD %4.41)", "Karşı Asia / 1H Swing"], group = g_EXIT)
+min_sl_pct    = input.float(0.25, "Min / Max SL (%)", minval = 0.15, maxval = 0.50, step = 0.05, inline = "SLMM", group = g_EXIT)
+max_sl_pct    = input.float(0.70, "", minval = 0.40, maxval = 1.50, step = 0.05, inline = "SLMM", group = g_EXIT)
+exit_time_str = input.string("16:00 NY (00:00 TR · EOD)", "Akşam Çıkış Saati", options = ["16:00 NY (00:00 TR · EOD)", "12:00 NY (20:00 TR)", "10:00 NY (18:00 TR)"], group = g_EXIT)
+exit_mode     = input.string("Sadece Zaman Çıkışı (V14 Lider · PF 2.39)", "Hedef / Kilit / Trail Modu", options = ["Sadece Zaman Çıkışı (V14 Lider · PF 2.39)", "1.5R Sonrası 1H 2-Bar Trail (DD %4.93)", "LOCK +1.5R @ 2R -> 3R"], group = g_EXIT)
+alert_dyn_on  = input.bool(true, "Dinamik [SMC_SIGNAL] alert()", group = g_EXIT)
+
+// ── 3. Görsellik & HUD ───────────────────────────────────────────────────────────────────────────
+var string g_VIS = "3. Görsellik & HUD"
+show_asia_box = input.bool(true, "Asia (18:00-02:00 NY) Kutusu", group = g_VIS)
+show_mid_line = input.bool(true, "00:00 NY Midnight Open Çizgisi", group = g_VIS)
+show_pdhl     = input.bool(true, "PDH / PDL Çizgileri", group = g_VIS)
+show_plan     = input.bool(true, "Trade Plan Kutusu (Kesin Fiyatlı)", group = g_VIS)
+plan_pad_bars = input.int(6, "Plan İleri Uzatma (Bar)", minval = 2, maxval = 20, group = g_VIS)
+hud_enable    = input.bool(true, "Kompakt Renkli Yan HUD", group = g_VIS)
+hud_pos       = get_tbl_pos(input.string("Bottom Right", "HUD Konum / Boyut", options = ["Bottom Right", "Top Right", "Top Left", "Bottom Left"], inline = "HDP", group = g_VIS))
+hud_sz        = get_sz(input.string("Tiny", "", options = ["Auto", "Tiny", "Small", "Normal"], inline = "HDP", group = g_VIS))
+
+// ── 4. Position Sizing / MT5 Lot ─────────────────────────────────────────────────────────────────
+var string g_LOT = "4. Position Sizing / MT5 Lot"
+lot_balance  = input.float(10000.0, "Hesap Bakiyesi ($)", minval = 100.0, step = 1000.0, group = g_LOT, tooltip = "Prop veya canlı hesap bakiyesi (5K, 10K, 25K, 50K, 100K, 200K veya güncel equity).")
+lot_risk_pct = input.float(0.50, "İşlem Riski (%)", minval = 0.05, maxval = 5.0, step = 0.05, group = g_LOT)
+lot_contract = input.float(100.0, "Kontrat Boyutu (1 Lot = $/Puan)", minval = 0.1, step = 1.0, group = g_LOT, tooltip = "FTMO / standart MT5 XAUUSD için 100 (1 lot = $100/puan).")
+lot_step     = input.float(0.01, "Min Lot / Adım (Broker Volume Step)", minval = 0.01, step = 0.01, group = g_LOT)
+
+calc_lot(float entryPx, float slPx) =>
+    float riskUsd       = lot_balance * (lot_risk_pct * 0.01)
+    float slDist        = not na(entryPx) and not na(slPx) ? math.abs(entryPx - slPx) : 0.0
+    float rawLot        = slDist > 0 and lot_contract > 0 ? riskUsd / (slDist * lot_contract) : 0.0
+    float safeLot       = lot_step > 0 ? math.floor(rawLot / lot_step) * lot_step : 0.0
+    float actualRiskUsd = safeLot * slDist * lot_contract
+    [safeLot, actualRiskUsd]
+
+fmt_lot_hud(float sLot, float actUsd) =>
+    sLot < lot_step ? "⚠ <Min Lot" : (str.tostring(sLot, "0.00") + " Lot ($" + str.tostring(actUsd, "#,##0.00") + ")")
+
+fmt_lot_alert(float sLot, float actUsd) =>
+    string balStr = str.tostring(lot_balance, "#,##0")
+    string pctStr = str.tostring(lot_risk_pct, "#.##")
+    sLot < lot_step ? ("⚠ <Min Lot (Risk: %" + pctStr + " · Bakiye: $" + balStr + ")") : (str.tostring(sLot, "0.00") + " Lot (Risk: $" + str.tostring(actUsd, "#,##0.00") + " / %" + pctStr + " · Bakiye: $" + balStr + ")")
+
+// ── 3 Security Calls Only (D, 60, 240 · Sıfır Repaint [1] + lookahead_on) ────────────────────────
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[h1C, h1E20, h1E50, h1Atr14, h1SwHi2, h1SwLo2, h1Ker10] = request.security(syminfo.tickerid, "60", [close[1], ta.ema(close, 20)[1], ta.ema(close, 50)[1], ta.atr(14)[1], ta.highest(high, 2)[1], ta.lowest(low, 2)[1], (math.abs(close - close[10]) / math.max(math.sum(math.abs(close - nz(close[1], close)), 10), syminfo.mintick))[1]], lookahead = barmerge.lookahead_on)
+[h4C, h4E20, h4E50] = request.security(syminfo.tickerid, "240", [close[1], ta.ema(close, 20)[1], ta.ema(close, 50)[1]], lookahead = barmerge.lookahead_on)
+
+float safeAtr = nz(ta.atr(14), syminfo.mintick * 100)
+float swHi10  = ta.highest(high[1], 10)
+float swLo10  = ta.lowest(low[1], 10)
+
+// ── Gerçek NY Zamanı & 17:00 NY Gün Döngüsü ─────────────────────────────────────────────────────
+int  nyH        = hour(time, TZ_NY)
+int  nyM        = minute(time, TZ_NY)
+int  nyHm       = nyH * 60 + nyM
+int  fxHm       = (nyHm - 1020 + 1440) % 1440
+int  fxT        = time + 25200000
+int  fxDayId    = year(fxT, TZ_NY) * 10000 + month(fxT, TZ_NY) * 100 + dayofmonth(fxT, TZ_NY)
+int  nyCalId    = year(time, TZ_NY) * 10000 + month(time, TZ_NY) * 100 + dayofmonth(time, TZ_NY)
+bool isNewFxDay = ta.change(fxDayId) != 0
+bool isNewCalNy = ta.change(nyCalId) != 0
+bool isWkday    = dayofweek(time, TZ_NY) != dayofweek.saturday and dayofweek(time, TZ_NY) != dayofweek.sunday
+
+bool inCalcWin  = (last_bar_index - bar_index) <= 1200
+bool recentDraw = (last_bar_index - bar_index) <= 400
+
+// ── 00:00 NY Midnight Open & Nedensel Çalışan Asia Kutusu (18:00-02:00 NY) ───────────────────────
+var float nyMidOpen = na
+if isNewCalNy or (na(nyMidOpen) and nyHm >= 0)
+    nyMidOpen := open
+
+var float aAccHi   = na
+var float aAccLo   = na
+var float asiaRunH = na
+var float asiaRunL = na
+var int   aStart   = na
+var bool  aDrawn   = false
+var int   dayTrd   = 0
+
+var array<box> asiaBoxes = array.new<box>()
+
+if isNewFxDay
+    aAccHi   := na
+    aAccLo   := na
+    asiaRunH := na
+    asiaRunL := na
+    aStart   := na
+    aDrawn   := false
+    dayTrd   := 0
+else
+    asiaRunH := aAccHi
+    asiaRunL := aAccLo
+
+if fxHm >= 60 and fxHm < 540
+    aAccHi := na(aAccHi) ? high : math.max(aAccHi, high)
+    aAccLo := na(aAccLo) ? low : math.min(aAccLo, low)
+    if na(aStart)
+        aStart := bar_index
+
+if fxHm >= 540 and not na(aAccHi) and show_asia_box and recentDraw and not aDrawn and not na(aStart)
+    aDrawn := true
+    array.push(asiaBoxes, box.new(aStart, aAccHi, bar_index, aAccLo, border_color = color.new(#2962ff, 62), bgcolor = color.new(#2962ff, 93), text = "ASIA 18-02 NY", text_color = color.new(#64b5f6, 30), text_size = size.tiny, text_halign = text.align_center, text_valign = text.align_top))
+    while array.size(asiaBoxes) > 3
+        box.delete(array.shift(asiaBoxes))
+
+// ── Sabah Swing Bias (4H + 1H + Midnight 3'te 2) & Anti-Yatay ────────────────────────────────────
+int b4h = (not na(h4C) and not na(h4E20) and not na(h4E50) and h4E20 > h4E50 and h4C > h4E50) ? 1 : (not na(h4C) and not na(h4E20) and not na(h4E50) and h4E20 < h4E50 and h4C < h4E50) ? -1 : 0
+int b1h = (not na(h1C) and not na(h1E20) and not na(h1E50) and h1E20 > h1E50 and h1C > h1E50) ? 1 : (not na(h1C) and not na(h1E20) and not na(h1E50) and h1E20 < h1E50 and h1C < h1E50) ? -1 : 0
+int bMd = na(nyMidOpen) ? 0 : close > nyMidOpen ? 1 : close < nyMidOpen ? -1 : 0
+int vSum = b4h + b1h + bMd
+int swBias = bias_mode == "3'te 2 Oylama (4H+1H+Mid · V14 Lider)" ? (vSum >= 2 ? 1 : vSum <= -2 ? -1 : 0) : bias_mode == "1H + Midnight" ? (b1h == 1 and bMd == 1 ? 1 : b1h == -1 and bMd == -1 ? -1 : 0) : bias_mode == "4H + 1H" ? (b4h == 1 and b1h == 1 ? 1 : b4h == -1 and b1h == -1 ? -1 : 0) : (b4h == 1 and bMd == 1 ? 1 : b4h == -1 and bMd == -1 ? -1 : 0)
+
+bool h1SpOk = not use_h1_spread or (not na(h1E20) and not na(h1E50) and not na(h1Atr14) and h1Atr14 > 0 and math.abs(h1E20 - h1E50) >= 0.15 * h1Atr14)
+bool h1KrOk = not use_h1_ker or (not na(h1Ker10) and h1Ker10 >= 0.20)
+bool filtOk = h1SpOk and h1KrOk
+
+// ── Çizgi Referansları ───────────────────────────────────────────────────────────────────────────
+plot(show_mid_line ? nyMidOpen : na, "00:00 NY Open", color = color.new(#fbc02d, 25), style = plot.style_linebr, linewidth = 1)
+plot(show_pdhl ? pdh : na, "PDH", color = color.new(#f23645, 35), style = plot.style_linebr, linewidth = 1)
+plot(show_pdhl ? pdl : na, "PDL", color = color.new(#089981, 35), style = plot.style_linebr, linewidth = 1)
+
+plan_lvl(int x1, int x2, float y, color col, int w, bool dashed, string txt, color txtCol, array<line> lns, array<label> lbs) =>
+    line ln = line.new(x1, y, x2, y, color = col, width = w, style = dashed ? line.style_dashed : line.style_solid)
+    label lb = label.new(x2, y, txt, style = label.style_label_left, color = col, textcolor = txtCol, size = size.tiny)
+    array.push(lns, ln)
+    array.push(lbs, lb)
+
+plan_extend(int rx, array<box> bxs, array<line> lns, array<label> lbs) =>
+    if array.size(bxs) > 0
+        for b in bxs
+            box.set_right(b, rx)
+    if array.size(lns) > 0
+        for l in lns
+            line.set_x2(l, rx)
+    if array.size(lbs) > 0
+        for lb in lbs
+            label.set_x(lb, rx)
+
+// ── Aktif Plan Takibi (SL Önce · 1H Trail / Time Exit) ───────────────────────────────────────────
+var bool   plan_active   = false
+var bool   plan_filled   = false
+var bool   plan_lock2    = false
+var bool   plan_trailOn  = false
+var int    plan_dir      = 0
+var int    plan_startBar = 0
+var string plan_note     = ""
+var string plan_status   = "BEKLE"
+var color  plan_stCol    = HUD_MUTED
+var float  plan_ent      = na
+var float  plan_sl       = na
+var float  plan_tp2r     = na
+var float  plan_tp3r     = na
+var float  plan_slPct    = na
+var float  plan_trailSl  = na
+
+var array<box>   pBoxes = array.new<box>()
+var array<line>  pLines = array.new<line>()
+var array<label> pLbls  = array.new<label>()
+var line  lnSlRef = na
+var label lbSlRef = na
+
+int  eodFxHm  = exit_time_str == "10:00 NY (18:00 TR)" ? 1005 : exit_time_str == "12:00 NY (20:00 TR)" ? 1125 : 1365
+bool isTimeEx = fxHm >= eodFxHm
+bool isEq50M  = entry_mode == "Mum %50 Limit (EQ50 · PF 2.39)"
+
+if plan_active and bar_index > plan_startBar
+    bool freezeNow = false
+    if not plan_filled
+        bool invSl    = (plan_dir == 1 and low <= plan_sl) or (plan_dir == -1 and high >= plan_sl)
+        bool inv2R    = (plan_dir == 1 and high >= plan_tp2r) or (plan_dir == -1 and low <= plan_tp2r)
+        bool touchedE = (plan_dir == 1 and (low <= plan_ent and plan_ent <= high or open <= plan_ent)) or (plan_dir == -1 and (low <= plan_ent and plan_ent <= high or open >= plan_ent))
+        if invSl or inv2R or isTimeEx
+            plan_status := invSl ? "SL İPTAL" : inv2R ? "2R KAÇTI" : "ZAMAN İPTAL"
+            plan_stCol  := HUD_MUTED
+            freezeNow   := true
+        else if touchedE
+            plan_filled  := true
+            plan_trailSl := plan_sl
+            plan_status  := "İŞLEMDE"
+            plan_stCol   := #2962ff
+        else if (bar_index - plan_startBar) >= lim_bars
+            plan_status := "ZAMAN AŞIMI"
+            plan_stCol  := HUD_MUTED
+            freezeNow   := true
+    else
+        float effSl = not na(plan_trailSl) ? plan_trailSl : plan_sl
+        bool  slHit = (plan_dir == 1 and low <= effSl) or (plan_dir == -1 and high >= effSl)
+        if slHit
+            bool inProf = plan_dir * (effSl - plan_ent) > 0
+            plan_status := inProf ? (plan_trailOn ? "1H TRAIL ✓" : "KİLİT +1.5R ✓") : "SL HIT"
+            plan_stCol  := inProf ? #00e676 : #f23645
+            freezeNow   := true
+        else if exit_mode == "LOCK +1.5R @ 2R -> 3R" and ((plan_dir == 1 and high >= plan_tp3r) or (plan_dir == -1 and low <= plan_tp3r))
+            plan_status := "3R HEDEF HIT ★"
+            plan_stCol  := #089981
+            freezeNow   := true
+        else if isTimeEx
+            plan_status := "AKŞAM ÇIKIŞ ✓"
+            plan_stCol  := #ff9800
+            freezeNow   := true
+        else
+            float rdNow = math.abs(plan_ent - plan_sl)
+            float fav   = plan_dir == 1 ? (high - plan_ent) : (plan_ent - low)
+            if exit_mode == "LOCK +1.5R @ 2R -> 3R" and not plan_lock2 and fav >= 2.0 * rdNow
+                plan_lock2   := true
+                plan_trailSl := plan_ent + plan_dir * 1.50 * rdNow
+                plan_status  := "2R ✓ · SL→+1.5R"
+                plan_stCol   := #00e676
+                if not na(lnSlRef)
+                    line.set_y1(lnSlRef, plan_trailSl)
+                    line.set_y2(lnSlRef, plan_trailSl)
+                if not na(lbSlRef)
+                    label.set_y(lbSlRef, plan_trailSl)
+                    label.set_text(lbSlRef, "LOCK +1.5R " + str.tostring(plan_trailSl, format.mintick))
+            else if exit_mode == "1.5R Sonrası 1H 2-Bar Trail (DD %4.93)" and fav >= 1.50 * rdNow
+                float haK = not na(h1Atr14) and h1Atr14 > 0 ? h1Atr14 : safeAtr * 2.0
+                if plan_dir == 1 and not na(h1SwLo2)
+                    float cTrL = h1SwLo2 - 0.10 * haK
+                    if cTrL > effSl and cTrL < close
+                        plan_trailOn := true
+                        plan_trailSl := cTrL
+                        plan_status  := "1H TRAIL AKTİF"
+                        plan_stCol   := #00e676
+                        if not na(lnSlRef)
+                            line.set_y1(lnSlRef, plan_trailSl)
+                            line.set_y2(lnSlRef, plan_trailSl)
+                        if not na(lbSlRef)
+                            label.set_y(lbSlRef, plan_trailSl)
+                            label.set_text(lbSlRef, "TRAIL " + str.tostring(plan_trailSl, format.mintick))
+                else if plan_dir == -1 and not na(h1SwHi2)
+                    float cTrS = h1SwHi2 + 0.10 * haK
+                    if cTrS < effSl and cTrS > close
+                        plan_trailOn := true
+                        plan_trailSl := cTrS
+                        plan_status  := "1H TRAIL AKTİF"
+                        plan_stCol   := #00e676
+                        if not na(lnSlRef)
+                            line.set_y1(lnSlRef, plan_trailSl)
+                            line.set_y2(lnSlRef, plan_trailSl)
+                        if not na(lbSlRef)
+                            label.set_y(lbSlRef, plan_trailSl)
+                            label.set_text(lbSlRef, "TRAIL " + str.tostring(plan_trailSl, format.mintick))
+
+    if freezeNow
+        plan_active := false
+        plan_extend(bar_index, pBoxes, pLines, pLbls)
+
+// ── SW2 Sabah İç/Asia Judas Sweep + Reclaim (Günde Max 1) ────────────────────────────────────────
+int   winLoHm = win_mode == "00:00-05:00 NY (Midnight+London)" ? 420 : 540
+bool  inSwWin = isWkday and fxHm >= winLoHm and fxHm < 720
+float rngBar  = math.max(high - low, syminfo.mintick)
+bool  q60B    = (close - low) / rngBar >= 0.60
+bool  q60S    = (high - close) / rngBar >= 0.60
+float lo2     = math.min(low, nz(low[1], low))
+float hi2     = math.max(high, nz(high[1], high))
+bool  alertSwg = false
+
+if inCalcWin and barstate.isconfirmed and inSwWin and not plan_active and dayTrd == 0 and filtOk and swBias != 0 and not na(swHi10) and not na(swLo10) and math.abs(close - open) >= 0.35 * safeAtr
+    bool trigB = swBias == 1 and close > open and q60B and (((not na(asiaRunL)) and lo2 < asiaRunL and close > asiaRunL) or (lo2 < swLo10 and close > swLo10))
+    bool trigS = swBias == -1 and close < open and q60S and (((not na(asiaRunH)) and hi2 > asiaRunH and close < asiaRunH) or (hi2 > swHi10 and close < swHi10))
+    if trigB or trigS
+        bool  isAsiaSwp = trigB ? (not na(asiaRunL) and lo2 < asiaRunL and close > asiaRunL) : (not na(asiaRunH) and hi2 > asiaRunH and close < asiaRunH)
+        float eReq      = isEq50M ? (0.5 * (open + close)) : close
+        float ha        = not na(h1Atr14) and h1Atr14 > 0 ? h1Atr14 : safeAtr * 2.0
+        float rawSl     = sl_mode == "0.85x ATR_1H (V14 Lider)" ? (eReq - swBias * 0.85 * ha) : sl_mode == "1.00x ATR_1H (DD %4.41)" ? (eReq - swBias * 1.00 * ha) : (trigB ? (math.min(nz(asiaRunL, eReq - 0.85 * ha), nz(h1SwLo2, eReq - 0.85 * ha)) - 0.15 * ha) : (math.max(nz(asiaRunH, eReq + 0.85 * ha), nz(h1SwHi2, eReq + 0.85 * ha)) + 0.15 * ha))
+        float rdRaw     = swBias * (eReq - rawSl)
+        if rdRaw > 0
+            float rd  = math.max(rdRaw, eReq * (min_sl_pct * 0.01))
+            float slP = eReq > 0 ? (rd / eReq) * 100.0 : 999.0
+            if slP <= max_sl_pct
+                dayTrd   := 1
+                alertSwg := true
+                float slVal  = eReq - swBias * rd
+                float tp2Val = eReq + swBias * 2.0 * rd
+                float tp3Val = eReq + swBias * 3.0 * rd
+                bool  immF   = not isEq50M
+                plan_active   := true
+                plan_filled   := immF
+                plan_lock2    := false
+                plan_trailOn  := false
+                plan_dir      := swBias
+                plan_startBar := bar_index
+                plan_note     := (isAsiaSwp ? "ASIA" : "SW10") + (isEq50M ? " EQ50" : " CLS")
+                plan_status   := immF ? "İŞLEMDE" : "BEKLEYEN LİMİT"
+                plan_stCol    := immF ? #2962ff : #fbc02d
+                plan_ent      := eReq
+                plan_sl       := slVal
+                plan_tp2r     := tp2Val
+                plan_tp3r     := tp3Val
+                plan_slPct    := slP
+                plan_trailSl  := slVal
+
+                if alert_dyn_on
+                    string dirStr = swBias == 1 ? "🟢 LONG" : "🔴 SHORT"
+                    [sigLot, sigRiskUsd] = calc_lot(eReq, slVal)
+                    string msg = "[SMC_SIGNAL]\n🟡 " + syminfo.ticker + " (" + timeframe.period + ") · XAU SWING [" + plan_note + "] " + dirStr +
+                         "\n📍 Giriş: " + str.tostring(eReq, format.mintick) +
+                         "\n🛑 SL: " + str.tostring(slVal, format.mintick) + " (-%" + str.tostring(slP, "#.##") + " · 1R)" +
+                         "\n🎯 2R Ref: " + str.tostring(tp2Val, format.mintick) + " | 3R Ref: " + str.tostring(tp3Val, format.mintick) +
+                         "\n⏱ Çıkış: " + exit_time_str + " | " + exit_mode +
+                         "\n📦 MT5 Lot: " + fmt_lot_alert(sigLot, sigRiskUsd) +
+                         "\n[/SMC_SIGNAL]"
+                    alert(msg, alert.freq_once_per_bar_close)
+
+                if show_plan and recentDraw
+                    for b in pBoxes
+                        box.delete(b)
+                    for l in pLines
+                        line.delete(l)
+                    for lb in pLbls
+                        label.delete(lb)
+                    array.clear(pBoxes)
+                    array.clear(pLines)
+                    array.clear(pLbls)
+                    lnSlRef := na
+                    lbSlRef := na
+
+                    int   rBar   = bar_index + plan_pad_bars
+                    color entCol = #fbc02d
+                    color tp2Col = #089981
+                    color tp3Col = #00e676
+                    array.push(pBoxes, box.new(bar_index, math.max(eReq, slVal), rBar, math.min(eReq, slVal), border_color = color.new(#f23645, 55), bgcolor = color.new(#f23645, 86)))
+                    array.push(pBoxes, box.new(bar_index, math.max(eReq, tp2Val), rBar, math.min(eReq, tp2Val), border_color = color.new(tp2Col, 55), bgcolor = color.new(tp2Col, 88), text = "SW2 JUDAS · " + plan_note, text_color = tp2Col, text_size = size.tiny, text_halign = text.align_center, text_valign = text.align_center))
+                    array.push(pBoxes, box.new(bar_index, math.max(tp2Val, tp3Val), rBar, math.min(tp2Val, tp3Val), border_color = color.new(tp3Col, 45), bgcolor = color.new(tp3Col, 85), text = "SWING 3R+ / EOD", text_color = tp3Col, text_size = size.tiny, text_halign = text.align_center, text_valign = text.align_center))
+
+                    plan_lvl(bar_index, rBar, eReq, entCol, 2, false, "ENTRY " + str.tostring(eReq, format.mintick) + " [" + plan_note + "]", color.black, pLines, pLbls)
+                    plan_lvl(bar_index, rBar, slVal, #f23645, 2, false, "SL " + str.tostring(slVal, format.mintick) + " (-%" + str.tostring(slP, "#.##") + " · 1R)", color.white, pLines, pLbls)
+                    lnSlRef := array.get(pLines, array.size(pLines) - 1)
+                    lbSlRef := array.get(pLbls, array.size(pLbls) - 1)
+                    plan_lvl(bar_index, rBar, tp2Val, tp2Col, 1, true, "2R REF " + str.tostring(tp2Val, format.mintick), color.white, pLines, pLbls)
+                    plan_lvl(bar_index, rBar, tp3Val, tp3Col, 2, false, "3R REF " + str.tostring(tp3Val, format.mintick) + " ★", color.black, pLines, pLbls)
+
+if show_plan and plan_active and bar_index > plan_startBar
+    plan_extend(bar_index + plan_pad_bars, pBoxes, pLines, pLbls)
+
+// ── Kompakt Renkli Yan HUD (10 Satır) ────────────────────────────────────────────────────────────
+hud_row(table t, int r, string k, string v, color bg, color fg, string sz) =>
+    table.cell(t, 0, r, k, text_size = sz, bgcolor = HUD_BG, text_color = HUD_MUTED)
+    table.cell(t, 1, r, v, text_size = sz, bgcolor = bg, text_color = fg)
+
+if hud_enable and barstate.islast
+    var tbl = table.new(hud_pos, 2, 10, HUD_BG, HUD_BORDER, 1, HUD_BORDER, 1)
+    string biasTxt = swBias == 1 ? "✓ BULL (" + str.tostring(vSum) + "/3)" : swBias == -1 ? "✓ BEAR (" + str.tostring(vSum) + "/3)" : "⏳ FLAT"
+    color  biasCol = swBias == 1 ? #089981 : swBias == -1 ? #f23645 : HUD_MUTED
+    string winTxt  = inSwWin ? "✓ AKTİF (SABAH SWING)" : "⏳ KAPALI"
+    color  winCol  = inSwWin ? #089981 : HUD_MUTED
+    string fTxt    = (h1SpOk ? "1H-Sp✓" : "1H-Sp✗") + " · " + (h1KrOk ? "KER✓" : "KER✗")
+    color  fCol    = filtOk ? #089981 : #ff9800
+    bool   hasP    = not na(plan_ent)
+    string actTxt  = not hasP ? "BEKLİYOR" : (plan_note + " " + (plan_dir == 1 ? "LONG" : "SHORT") + " · " + plan_status)
+
+    table.cell(tbl, 0, 0, "XAU SWING V1", text_size = hud_sz, bgcolor = HUD_HDR_BG, text_color = #fbc02d)
+    table.cell(tbl, 1, 0, str.tostring(dayTrd) + "/1 İŞLEM", text_size = hud_sz, bgcolor = HUD_HDR_BG, text_color = chart.fg_color)
+    hud_row(tbl, 1, "Sabah Bias (4H/1H/Mid)", biasTxt, biasCol != HUD_MUTED ? color.new(biasCol, 86) : HUD_BG, biasCol, hud_sz)
+    hud_row(tbl, 2, "Giriş Penceresi", winTxt, winCol != HUD_MUTED ? color.new(winCol, 86) : HUD_BG, winCol, hud_sz)
+    hud_row(tbl, 3, "Anti-Yatay Filtre", fTxt, color.new(fCol, 88), fCol, hud_sz)
+    hud_row(tbl, 4, "Aktif Kurulum", actTxt, hasP ? color.new(plan_stCol, 86) : HUD_BG, hasP ? plan_stCol : HUD_MUTED, hud_sz)
+    hud_row(tbl, 5, "ENTRY Fiyat", hasP ? str.tostring(plan_ent, format.mintick) : "—", hasP ? color.new(#fbc02d, 84) : HUD_BG, hasP ? #fbc02d : HUD_MUTED, hud_sz)
+    hud_row(tbl, 6, "STOP LOSS (-%)", hasP ? (str.tostring(plan_sl, format.mintick) + " (-%" + str.tostring(plan_slPct, "#.##") + ")") : "—", hasP ? color.new(#f23645, 86) : HUD_BG, hasP ? #f23645 : HUD_MUTED, hud_sz)
+    hud_row(tbl, 7, "2R / 3R Referans", hasP ? (str.tostring(plan_tp2r, format.mintick) + " / " + str.tostring(plan_tp3r, format.mintick)) : "—", hasP ? color.new(#089981, 86) : HUD_BG, hasP ? #089981 : HUD_MUTED, hud_sz)
+    hud_row(tbl, 8, "Çıkış Planı", exit_time_str, HUD_BG, HUD_MUTED, hud_sz)
+    [hudLot, hudRiskUsd] = calc_lot(plan_ent, plan_sl)
+    bool   lotWarn = hasP and hudLot < lot_step
+    color  lotCol  = not hasP ? HUD_MUTED : lotWarn ? #ff9800 : #fbc02d
+    hud_row(tbl, 9, "MT5 Lot (%" + str.tostring(lot_risk_pct, "#.##") + ")", hasP ? fmt_lot_hud(hudLot, hudRiskUsd) : "—", hasP ? color.new(lotCol, 86) : HUD_BG, lotCol, hud_sz)
+
+alertcondition(alertSwg, "XAU Intraday Swing Setup", "XAU SwingV1 [SW2 JUDAS] sinyali {{ticker}} ({{interval}})")

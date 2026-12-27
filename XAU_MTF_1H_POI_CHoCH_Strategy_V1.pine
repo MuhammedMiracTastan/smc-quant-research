@@ -1,0 +1,389 @@
+// Tarih / Saat: 2026-12-03 17:48 (+03:00)
+
+//@version=5
+strategy("XAU/USD MTF 1H FVG/OB + LTF CHoCH/BOS Prop Stratejisi [V2]", "XAU 1H POI Prop V2", overlay = true, initial_capital = 10000, default_qty_type = strategy.fixed, commission_type = strategy.commission.cash_per_contract, commission_value = 0.035, slippage = 2, pyramiding = 0, calc_on_every_tick = false, process_orders_on_close = true, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
+
+// =================================================================================================
+// 1. AYARLAR PANELİ (KULLANICI GİRDİLERİ)
+// =================================================================================================
+var string G_HTF  = "1. Yüksek Zaman Dilimi (HTF) Bölge & Trend"
+htf_tf            = input.timeframe("60", "HTF POI Zaman Dilimi (Varsayılan 1H)", group = G_HTF, tooltip = "Kapanmış HTF mumları üzerinden FVG ve Order Block arar (Repainting yok)")
+htf_trend_mode    = input.string("4H + 1H Strict", "4H & 1H Trend Uyumu", options = ["4H + 1H Strict", "4H Strict + 1H No-Counter", "4H + 1H No-Counter", "Sadece 4H Strict", "Sadece 4H No-Counter", "Sadece 1H Strict", "Kapalı"], group = G_HTF, tooltip = "Kilitsiz V7.2b: '4H + 1H Strict' (%1.0 riskte +$5,178 Net, %7.51 Max DD) doğal Prop limitinde kalır; 'Sadece 4H No-Counter' max ham getiri (+$6,538 Net, %15.84 DD) verir")
+use_htf_fvg       = input.bool(true, "1H Fair Value Gap (FVG) Kullan", group = G_HTF)
+use_htf_ob        = input.bool(true, "1H Order Block (OB) Kullan", group = G_HTF)
+min_fvg_atr       = input.float(0.20, "Min 1H FVG Boyutu (x HTF ATR)", minval = 0.0, maxval = 1.5, step = 0.05, group = G_HTF)
+htf_bos_len       = input.int(5, "HTF OB Kırılım Lookback (Bar)", minval = 3, maxval = 15, group = G_HTF)
+ob_disp_atr       = input.float(0.50, "1H OB Gövde İtki Eşiği (x HTF ATR)", minval = 0.1, maxval = 2.0, step = 0.1, group = G_HTF)
+max_active_zones  = input.int(10, "Yön Başına Maks Aktif Bölge", minval = 2, maxval = 20, group = G_HTF)
+
+var string G_LTF  = "2. LTF Giriş Tetikleyicisi (CHoCH / BOS)"
+ltf_swing_len     = input.int(3, "LTF Swing Uzunluğu (CHoCH/BOS)", minval = 2, maxval = 15, group = G_LTF, tooltip = "Gövde kapanışı (close) ile kırılacak LTF tepe/dip pivot uzunluğu (3 veya 5)")
+max_wait_bars     = input.int(12, "1H Bölge Teması Sonrası Maks Bar", minval = 2, maxval = 40, group = G_LTF)
+
+var string G_RISK = "3. Risk Yönetimi ve Çıkış ($10k Hesap)"
+risk_pct          = input.float(0.50, "İşlem Başına Risk (% — Prop 0.50 / Normal 1.00)", minval = 0.1, maxval = 5.0, step = 0.1, group = G_RISK, tooltip = "Kilitsiz V7.2b (4H+1H Strict): %0.5 riskte +$2,158.52 Net (%3.79 DD); %1.0 riskte +$5,178.50 Net (%7.51 DD)")
+sl_atr_mult       = input.float(0.50, "Stop-Loss ATR Çarpanı", minval = 0.0, maxval = 2.5, step = 0.1, group = G_RISK)
+rr_ratio          = input.float(2.50, "Take-Profit Hedefi (R:R)", minval = 1.0, maxval = 6.0, step = 0.25, group = G_RISK)
+max_sl_pct        = input.float(1.50, "Maks Yapısal Stop Mesafesi (%)", minval = 0.3, maxval = 5.0, step = 0.1, group = G_RISK)
+use_be            = input.bool(false, "Breakeven (SL -> Giriş) Aktif", inline = "BE", group = G_RISK)
+be_trigger_r      = input.float(1.50, "Tetik (R)", minval = 0.5, maxval = 3.0, step = 0.1, inline = "BE", group = G_RISK)
+
+var string G_PROP = "4. Opsiyonel Prop Güvenlik Kilidi ($10k Hesap)"
+use_prop_guard    = input.bool(false, "Prop Günlük & Toplam DD Kilidi Aktif (Opsiyonel)", group = G_PROP)
+prop_daily_dd_pct = input.float(2.00, "Günlük Kayıp Kilidi (% — 4/5% Öncesi)", minval = 0.5, maxval = 4.5, step = 0.25, group = G_PROP)
+prop_hard_close   = input.float(3.50, "Acil Günlük Pozisyon Kapatma (%)", minval = 1.0, maxval = 4.8, step = 0.25, group = G_PROP)
+prop_max_dd_pct   = input.float(7.50, "Toplam Maks DD Kilidi (% — 8/10% Öncesi)", minval = 2.0, maxval = 9.5, step = 0.5, group = G_PROP)
+prop_max_daily_tr = input.int(3, "Günlük Maks İşlem Sayısı", minval = 1, maxval = 10, group = G_PROP)
+
+var string G_SESS = "5. İşlem Saati ve İnducement Koruması"
+use_sess_filter   = input.bool(true, "Likidite Saati Filtresi Aktif", group = G_SESS)
+sess_hours        = input.session("0700-1700", "İşlem Saatleri (Londra + NY)", group = G_SESS)
+sess_tz           = input.string("UTC", "Saat Dilimi", options = ["UTC", "America/New_York", "Europe/Istanbul"], group = G_SESS)
+use_ind_guard     = input.bool(false, "PDH/PDL Mıknatıs Koruması / Inducement", inline = "IND", group = G_SESS)
+ind_guard_r       = input.float(1.50, "Mesafe (R)", minval = 0.5, maxval = 2.5, step = 0.25, inline = "IND", group = G_SESS)
+
+var string G_VIS  = "6. Görselleştirme"
+show_zones        = input.bool(true, "1H FVG / OB Kutularını Göster", group = G_VIS)
+show_bos_lines    = input.bool(true, "LTF CHoCH / BOS Çizgilerini Göster", group = G_VIS)
+show_sl_tp        = input.bool(true, "Açık İşlem SL / TP Çizgilerini Göster", group = G_VIS)
+show_prop_hud     = input.bool(true, "Prop Durum Panelini (HUD) Göster", group = G_VIS)
+
+// =================================================================================================
+// 2. SIFIR-REPAINTING HTF VERİ ÇEKİMİ (Yalnızca 3 Çağrı, barmerge.lookahead_off + [1])
+// =================================================================================================
+[h1T1, h1O1, h1H1, h1L1, h1C1, h1O2, h1H2, h1L2, h1C2, h1O3, h1H3, h1L3, h1C3, h1Atr1, h1SwgHi, h1SwgLo, h1E20, h1E50] = request.security(
+     syminfo.tickerid,
+     htf_tf,
+     [time[1], open[1], high[1], low[1], close[1], open[2], high[2], low[2], close[2], open[3], high[3], low[3], close[3], ta.atr(14)[1], ta.highest(high, htf_bos_len)[2], ta.lowest(low, htf_bos_len)[2], ta.ema(close, 20)[1], ta.ema(close, 50)[1]],
+     lookahead = barmerge.lookahead_off)
+
+[h4C, h4E20, h4E50] = request.security(
+     syminfo.tickerid,
+     "240",
+     [close[1], ta.ema(close, 20)[1], ta.ema(close, 50)[1]],
+     lookahead = barmerge.lookahead_off)
+
+[pdh, pdl] = request.security(
+     syminfo.tickerid,
+     "D",
+     [high[1], low[1]],
+     lookahead = barmerge.lookahead_off)
+
+// Koşulsuz LTF serileri
+float ltfAtr      = math.max(nz(ta.atr(14), high - low), syminfo.mintick)
+float pivHi       = ta.pivothigh(high, ltf_swing_len, ltf_swing_len)
+float pivLo       = ta.pivotlow(low, ltf_swing_len, ltf_swing_len)
+int   swgWinBars  = ltf_swing_len * 2 + 2
+float recSwgLo    = ta.lowest(low, swgWinBars)
+float recSwgHi    = ta.highest(high, swgWinBars)
+bool  inSessTime  = not na(time(timeframe.period, sess_hours, sess_tz))
+bool  isNewDay    = ta.change(time("D")) != 0
+
+// Gün içi dokunulmamış PDH/PDL ve Prop-Firm Equity Takibi
+var float dayHi       = na
+var float dayLo       = na
+var float dayStartEq  = na
+var float peakEq      = na
+var int   dailyTrades = 0
+var bool  dailyLocked = false
+
+dayHi := isNewDay or na(dayHi) ? high : math.max(dayHi, high)
+dayLo := isNewDay or na(dayLo) ? low  : math.min(dayLo, low)
+
+if isNewDay or na(dayStartEq)
+    dayStartEq  := strategy.equity
+    dailyTrades := 0
+    dailyLocked := false
+
+peakEq := math.max(nz(peakEq, strategy.initial_capital), strategy.equity)
+float curDailyDdPct = dayStartEq > 0 ? math.max(0.0, (dayStartEq - strategy.equity) / dayStartEq * 100.0) : 0.0
+float curTotalDdPct = peakEq > 0 ? math.max(0.0, (peakEq - strategy.equity) / peakEq * 100.0) : 0.0
+
+if use_prop_guard
+    if curDailyDdPct >= prop_daily_dd_pct
+        dailyLocked := true
+    if curDailyDdPct >= prop_hard_close and strategy.position_size != 0
+        strategy.close_all(comment = "PROP DAILY GUARD")
+
+bool totalLocked = use_prop_guard and curTotalDdPct >= prop_max_dd_pct
+bool propOk      = not use_prop_guard or (not dailyLocked and not totalLocked and dailyTrades < prop_max_daily_tr)
+
+// =================================================================================================
+// 3. AKTİF 1H FVG & 1H OB BÖLGELERİNİN YÖNETİMİ
+// =================================================================================================
+var int   lastH1Time = na
+var array<box>   zBoxes   = array.new_box()
+var array<float> zTops    = array.new_float()
+var array<float> zBots    = array.new_float()
+var array<int>   zDirs    = array.new_int()
+var array<box>   zHistBox = array.new_box()
+
+add_zone(int zDir, float zTop, float zBot, string zTag) =>
+    if not na(zTop) and not na(zBot) and zTop > zBot
+        color zCol = zDir == 1 ? #089981 : #f23645
+        box nb = na
+        if show_zones
+            nb := box.new(bar_index, zTop, bar_index + 4, zBot, border_color = color.new(zCol, 45), border_width = 1, bgcolor = color.new(zCol, 84), text = zTag, text_color = color.new(zCol, 15), text_size = size.tiny, text_halign = text.align_right)
+            array.push(zHistBox, nb)
+        array.push(zBoxes, nb)
+        array.push(zTops, zTop)
+        array.push(zBots, zBot)
+        array.push(zDirs, zDir)
+        int dirCnt = 0
+        for idx = 0 to array.size(zDirs) - 1
+            if array.get(zDirs, idx) == zDir
+                dirCnt += 1
+        if dirCnt > max_active_zones
+            for idx = 0 to array.size(zDirs) - 1
+                if array.get(zDirs, idx) == zDir
+                    box oldB = array.remove(zBoxes, idx)
+                    array.remove(zTops, idx)
+                    array.remove(zBots, idx)
+                    array.remove(zDirs, idx)
+                    if not na(oldB)
+                        box.set_right(oldB, bar_index)
+                        box.set_bgcolor(oldB, color.new(color.gray, 95))
+                        box.set_border_color(oldB, color.new(color.gray, 88))
+                    break
+
+while array.size(zHistBox) > 80
+    box.delete(array.shift(zHistBox))
+
+if not na(h1T1) and (na(lastH1Time) or h1T1 != lastH1Time)
+    lastH1Time := h1T1
+    float a1 = nz(h1Atr1, ltfAtr * 2.0)
+
+    if use_htf_fvg
+        if not na(h1L1) and not na(h1H3) and h1C2 > h1O2 and (h1L1 - h1H3) >= a1 * min_fvg_atr
+            add_zone(1, h1L1, h1H3, "1H FVG")
+        if not na(h1H1) and not na(h1L3) and h1C2 < h1O2 and (h1L3 - h1H1) >= a1 * min_fvg_atr
+            add_zone(-1, h1L3, h1H1, "1H FVG")
+
+    if use_htf_ob and not na(h1SwgHi) and not na(h1SwgLo)
+        if h1C1 > h1SwgHi and (h1C1 - h1O1) >= a1 * ob_disp_atr
+            if h1C2 < h1O2
+                add_zone(1, h1H2, h1L2, "1H OB")
+            else if h1C3 < h1O3
+                add_zone(1, h1H3, h1L3, "1H OB")
+        if h1C1 < h1SwgLo and (h1O1 - h1C1) >= a1 * ob_disp_atr
+            if h1C2 > h1O2
+                add_zone(-1, h1H2, h1L2, "1H OB")
+            else if h1C3 > h1O3
+                add_zone(-1, h1H3, h1L3, "1H OB")
+
+var int   bullTapBar = -999
+var float bullTapBot = na
+var int   bearTapBar = -999
+var float bearTapTop = na
+
+int zIdx = array.size(zBoxes) - 1
+while zIdx >= 0
+    box   zb   = array.get(zBoxes, zIdx)
+    float zt   = array.get(zTops, zIdx)
+    float zbPx = array.get(zBots, zIdx)
+    int   zd   = array.get(zDirs, zIdx)
+    bool  inv  = (zd == 1 and close < zbPx) or (zd == -1 and close > zt)
+    if inv
+        if not na(zb)
+            box.set_right(zb, bar_index)
+            box.set_bgcolor(zb, color.new(color.gray, 95))
+            box.set_border_color(zb, color.new(color.gray, 88))
+        array.remove(zBoxes, zIdx)
+        array.remove(zTops, zIdx)
+        array.remove(zBots, zIdx)
+        array.remove(zDirs, zIdx)
+    else
+        if not na(zb)
+            box.set_right(zb, bar_index + 4)
+        if low <= zt and high >= zbPx
+            if zd == 1
+                bullTapBar := bar_index
+                bullTapBot := zbPx
+            else
+                bearTapBar := bar_index
+                bearTapTop := zt
+    zIdx -= 1
+
+// =================================================================================================
+// 4. LTF GÖVDE KAPANIŞLI CHoCH / BOS TESPİTİ
+// =================================================================================================
+var float lastSwgHi    = na
+var int   lastSwgHiBar = na
+var bool  swgHiBroken  = true
+var float lastSwgLo    = na
+var int   lastSwgLoBar = na
+var bool  swgLoBroken  = true
+var int   ltfTrend     = 0
+var array<line>  bosLines = array.new_line()
+var array<label> bosLbls  = array.new_label()
+
+if not na(pivHi)
+    lastSwgHi    := pivHi
+    lastSwgHiBar := bar_index - ltf_swing_len
+    swgHiBroken  := false
+
+if not na(pivLo)
+    lastSwgLo    := pivLo
+    lastSwgLoBar := bar_index - ltf_swing_len
+    swgLoBroken  := false
+
+bool bullBreak = not swgHiBroken and not na(lastSwgHi) and close > lastSwgHi
+bool bearBreak = not swgLoBroken and not na(lastSwgLo) and close < lastSwgLo
+
+string bullTag = ""
+if bullBreak
+    bullTag     := ltfTrend == -1 ? "CHoCH ▲" : "BOS ▲"
+    swgHiBroken := true
+    ltfTrend    := 1
+
+string bearTag = ""
+if bearBreak
+    bearTag     := ltfTrend == 1 ? "CHoCH ▼" : "BOS ▼"
+    swgLoBroken := true
+    ltfTrend    := -1
+
+while array.size(bosLines) > 40
+    line.delete(array.shift(bosLines))
+while array.size(bosLbls) > 40
+    label.delete(array.shift(bosLbls))
+
+// =================================================================================================
+// 5. 4H + 1H TREND UYUMU, PROP RİSK HESAPLAMA VE EMİR YÜRÜTME
+// =================================================================================================
+bool sessOk  = not use_sess_filter or inSessTime
+int  h4Bias  = (not na(h4C) and not na(h4E20) and not na(h4E50)) ? (h4E20 > h4E50 and h4C > h4E50 ? 1 : h4E20 < h4E50 and h4C < h4E50 ? -1 : 0) : 0
+int  h1Bias  = (not na(h1C1) and not na(h1E20) and not na(h1E50)) ? (h1E20 > h1E50 and h1C1 > h1E50 ? 1 : h1E20 < h1E50 and h1C1 < h1E50 ? -1 : 0) : 0
+
+bool htfLongOk  = htf_trend_mode == "4H + 1H Strict" ? (h4Bias == 1 and h1Bias == 1) : htf_trend_mode == "4H Strict + 1H No-Counter" ? (h4Bias == 1 and h1Bias != -1) : htf_trend_mode == "4H + 1H No-Counter" ? (h4Bias != -1 and h1Bias != -1) : htf_trend_mode == "Sadece 4H Strict" ? (h4Bias == 1) : htf_trend_mode == "Sadece 4H No-Counter" ? (h4Bias != -1) : htf_trend_mode == "Sadece 1H Strict" ? (h1Bias == 1) : true
+bool htfShortOk = htf_trend_mode == "4H + 1H Strict" ? (h4Bias == -1 and h1Bias == -1) : htf_trend_mode == "4H Strict + 1H No-Counter" ? (h4Bias == -1 and h1Bias != 1) : htf_trend_mode == "4H + 1H No-Counter" ? (h4Bias != 1 and h1Bias != 1) : htf_trend_mode == "Sadece 4H Strict" ? (h4Bias == -1) : htf_trend_mode == "Sadece 4H No-Counter" ? (h4Bias != 1) : htf_trend_mode == "Sadece 1H Strict" ? (h1Bias == -1) : true
+
+bool longCond  = bullBreak and (bar_index - bullTapBar) <= max_wait_bars and sessOk and htfLongOk and propOk and strategy.position_size == 0
+bool shortCond = bearBreak and (bar_index - bearTapBar) <= max_wait_bars and sessOk and htfShortOk and propOk and strategy.position_size == 0
+
+var float activeSl = na
+var float activeTp = na
+var float activeBe = na
+var bool  beMoved  = false
+var line  slLine   = na
+var line  tpLine   = na
+var label slLbl    = na
+var label tpLbl    = na
+
+calc_qty(float slDist) =>
+    float riskCash = strategy.equity * (risk_pct / 100.0)
+    float pv       = syminfo.pointvalue > 0 ? syminfo.pointvalue : 1.0
+    float rawQty   = slDist > 0 ? riskCash / (slDist * pv) : 0.0
+    math.max(0.01, math.round(rawQty * 100.0) / 100.0)
+
+draw_sl_tp(float slPx, float tpPx, float rrVal) =>
+    if show_sl_tp
+        line.delete(slLine)
+        line.delete(tpLine)
+        label.delete(slLbl)
+        label.delete(tpLbl)
+        line nSl = line.new(bar_index, slPx, bar_index + 8, slPx, color = #f23645, width = 2)
+        line nTp = line.new(bar_index, tpPx, bar_index + 8, tpPx, color = #089981, width = 2)
+        label lSl = label.new(bar_index + 8, slPx, "SL " + str.tostring(slPx, format.mintick), style = label.style_label_left, color = #f23645, textcolor = color.white, size = size.tiny)
+        label lTp = label.new(bar_index + 8, tpPx, "TP " + str.tostring(rrVal, "#.##") + "R (" + str.tostring(tpPx, format.mintick) + ")", style = label.style_label_left, color = #089981, textcolor = color.white, size = size.tiny)
+        [nSl, nTp, lSl, lTp]
+    else
+        [line(na), line(na), label(na), label(na)]
+
+if longCond
+    float anchorLo  = not na(bullTapBot) ? math.min(recSwgLo, bullTapBot) : recSwgLo
+    float candSl    = anchorLo - ltfAtr * sl_atr_mult
+    float riskDist  = close - candSl
+    float slPct     = close > 0 ? (riskDist / close) * 100.0 : 999.0
+    bool  indPass   = not use_ind_guard or na(pdl) or dayLo <= pdl or candSl <= pdl or ((candSl - pdl) / riskDist) > ind_guard_r
+    if riskDist >= ltfAtr * 0.50 and slPct <= max_sl_pct and indPass
+        float candTp = close + riskDist * rr_ratio
+        float qtyVal = calc_qty(riskDist)
+        if show_bos_lines and not na(lastSwgHiBar)
+            array.push(bosLines, line.new(lastSwgHiBar, lastSwgHi, bar_index, lastSwgHi, color = #089981, style = line.style_dashed, width = 1))
+            array.push(bosLbls, label.new(bar_index, lastSwgHi, bullTag, style = label.style_none, textcolor = #089981, size = size.tiny, yloc = yloc.belowbar))
+        activeSl    := candSl
+        activeTp    := candTp
+        activeBe    := close + riskDist * be_trigger_r
+        beMoved     := false
+        dailyTrades += 1
+        [nS, nT, lS, lT] = draw_sl_tp(candSl, candTp, rr_ratio)
+        slLine := nS
+        tpLine := nT
+        slLbl  := lS
+        tpLbl  := lT
+        strategy.entry("LONG_POI", strategy.long, qty = qtyVal, comment = bullTag)
+        strategy.exit("EXIT_L", from_entry = "LONG_POI", stop = candSl, limit = candTp)
+
+else if shortCond
+    float anchorHi  = not na(bearTapTop) ? math.max(recSwgHi, bearTapTop) : recSwgHi
+    float candSlS   = anchorHi + ltfAtr * sl_atr_mult
+    float riskDistS = candSlS - close
+    float slPctS    = close > 0 ? (riskDistS / close) * 100.0 : 999.0
+    bool  indPassS  = not use_ind_guard or na(pdh) or dayHi >= pdh or candSlS >= pdh or ((pdh - candSlS) / riskDistS) > ind_guard_r
+    if riskDistS >= ltfAtr * 0.50 and slPctS <= max_sl_pct and indPassS
+        float candTpS = close - riskDistS * rr_ratio
+        float qtyValS = calc_qty(riskDistS)
+        if show_bos_lines and not na(lastSwgLoBar)
+            array.push(bosLines, line.new(lastSwgLoBar, lastSwgLo, bar_index, lastSwgLo, color = #f23645, style = line.style_dashed, width = 1))
+            array.push(bosLbls, label.new(bar_index, lastSwgLo, bearTag, style = label.style_none, textcolor = #f23645, size = size.tiny, yloc = yloc.abovebar))
+        activeSl    := candSlS
+        activeTp    := candTpS
+        activeBe    := close - riskDistS * be_trigger_r
+        beMoved     := false
+        dailyTrades += 1
+        [nSS, nTS, lSS, lTS] = draw_sl_tp(candSlS, candTpS, rr_ratio)
+        slLine := nSS
+        tpLine := nTS
+        slLbl  := lSS
+        tpLbl  := lTS
+        strategy.entry("SHORT_POI", strategy.short, qty = qtyValS, comment = bearTag)
+        strategy.exit("EXIT_S", from_entry = "SHORT_POI", stop = candSlS, limit = candTpS)
+
+if strategy.position_size > 0
+    if use_be and not beMoved and not na(activeBe) and high >= activeBe
+        beMoved  := true
+        activeSl := strategy.position_avg_price
+        strategy.exit("EXIT_L", from_entry = "LONG_POI", stop = activeSl, limit = activeTp)
+        if not na(slLine)
+            line.set_y1(slLine, activeSl)
+            line.set_y2(slLine, activeSl)
+    if show_sl_tp and not na(slLine)
+        line.set_x2(slLine, bar_index + 6)
+        line.set_x2(tpLine, bar_index + 6)
+        label.set_x(slLbl, bar_index + 6)
+        label.set_x(tpLbl, bar_index + 6)
+else if strategy.position_size < 0
+    if use_be and not beMoved and not na(activeBe) and low <= activeBe
+        beMoved  := true
+        activeSl := strategy.position_avg_price
+        strategy.exit("EXIT_S", from_entry = "SHORT_POI", stop = activeSl, limit = activeTp)
+        if not na(slLine)
+            line.set_y1(slLine, activeSl)
+            line.set_y2(slLine, activeSl)
+    if show_sl_tp and not na(slLine)
+        line.set_x2(slLine, bar_index + 6)
+        line.set_x2(tpLine, bar_index + 6)
+        label.set_x(slLbl, bar_index + 6)
+        label.set_x(tpLbl, bar_index + 6)
+
+// =================================================================================================
+// 6. PROP-FIRM DURUM PANELİ (HUD)
+// =================================================================================================
+if show_prop_hud and barstate.islast
+    var table propTbl = table.new(position.top_right, 2, 6, color.new(#131722, 16), color.new(#363a45, 50), 1, color.new(#363a45, 50), 1)
+    string h4Txt  = h4Bias == 1 ? "BULL" : h4Bias == -1 ? "BEAR" : "FLAT"
+    string h1Txt  = h1Bias == 1 ? "BULL" : h1Bias == -1 ? "BEAR" : "FLAT"
+    string stTxt  = not use_prop_guard ? "KİLİT KAPALI" : totalLocked ? "TOPLAM DD KİLİDİ" : dailyLocked ? "GÜNLÜK KİLİT" : dailyTrades >= prop_max_daily_tr ? "GÜN LİMİTİ" : "AKTİF"
+    color  stCol  = not use_prop_guard ? #9598a1 : propOk ? #089981 : #f23645
+    table.cell(propTbl, 0, 0, "PROP GUARD ($10K)", text_size = size.tiny, bgcolor = color.new(#1e222d, 12), text_color = chart.fg_color)
+    table.cell(propTbl, 1, 0, stTxt, text_size = size.tiny, bgcolor = color.new(stCol, 82), text_color = stCol)
+    table.cell(propTbl, 0, 1, "Bakiye / Equity", text_size = size.tiny, bgcolor = color.new(#131722, 16), text_color = #9598a1)
+    table.cell(propTbl, 1, 1, "$" + str.tostring(strategy.equity, "#,###.##"), text_size = size.tiny, bgcolor = color.new(#131722, 16), text_color = chart.fg_color)
+    table.cell(propTbl, 0, 2, "Günlük DD / Limit", text_size = size.tiny, bgcolor = color.new(#131722, 16), text_color = #9598a1)
+    table.cell(propTbl, 1, 2, str.tostring(curDailyDdPct, "#.##") + "% / " + str.tostring(prop_daily_dd_pct, "#.#") + "%", text_size = size.tiny, bgcolor = color.new(#131722, 16), text_color = curDailyDdPct > prop_daily_dd_pct * 0.7 ? #ff9800 : chart.fg_color)
+    table.cell(propTbl, 0, 3, "Toplam DD / Limit", text_size = size.tiny, bgcolor = color.new(#131722, 16), text_color = #9598a1)
+    table.cell(propTbl, 1, 3, str.tostring(curTotalDdPct, "#.##") + "% / " + str.tostring(prop_max_dd_pct, "#.#") + "%", text_size = size.tiny, bgcolor = color.new(#131722, 16), text_color = curTotalDdPct > prop_max_dd_pct * 0.7 ? #ff9800 : chart.fg_color)
+    table.cell(propTbl, 0, 4, "4H / 1H Trend", text_size = size.tiny, bgcolor = color.new(#131722, 16), text_color = #9598a1)
+    table.cell(propTbl, 1, 4, h4Txt + " / " + h1Txt, text_size = size.tiny, bgcolor = color.new(#131722, 16), text_color = (h4Bias == 1 and h1Bias == 1) ? #089981 : (h4Bias == -1 and h1Bias == -1) ? #f23645 : #ff9800)
+    table.cell(propTbl, 0, 5, "Günlük İşlem", text_size = size.tiny, bgcolor = color.new(#131722, 16), text_color = #9598a1)
+    table.cell(propTbl, 1, 5, str.tostring(dailyTrades) + " / " + str.tostring(prop_max_daily_tr), text_size = size.tiny, bgcolor = color.new(#131722, 16), text_color = chart.fg_color)
