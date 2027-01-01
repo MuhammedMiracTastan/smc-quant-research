@@ -444,3 +444,17 @@
 | 2016–2019 (Low Vol) | 1,280.64 | 1.18 | 0.092 | 574 | 2.40 | 0.184 | 0.42 | 0.260 | 10.37 | 17.25 | 28.05 | 0.54 | -0.324 | -18,569.52 |
 | 2020–2026 (High Vol) | 1,957.14 | 2.72 | 0.129 | 1015 | 4.67 | 0.197 | 0.21 | 0.381 | 8.32 | 12.17 | 37.54 | 0.94 | -0.035 | -3,541.12 |
 | 2016–2026 (Full 11Y) | 1,792.98 | 1.97 | 0.113 | 1589 | 3.55 | 0.184 | 0.28 | 0.330 | 9.12 | 14.11 | 34.11 | 0.78 | -0.139 | -22,110.65 |
+
+---
+
+## 8. Addendum: Correlation-Aware Multiple Testing (WRC, Hansen SPA & Romano-Wolf StepM)
+
+> Joint time-indexed Circular Block Bootstrap (`B = 10,000`, `block_size = 5 & 20`, `seed = 42`, Newey-West Bartlett HAC studentized) on the real aligned `XAU Core V2` panel (`M = 12`, `ECN$7` real Bid+Ask M1 returns).
+
+| Period (`M = 12`, `ECN$7`) | `N_eff_PR` | `p_WRC` (`blk5 / blk20`) | `p_SPA_Cons` (`blk5 / blk20`) | SPA Eliminated | Key Variant (`Ann. Sharpe` · `p_RW blk5 / blk20`) |
+| --- | ---: | --- | --- | ---: | --- |
+| `2016–2020 Blind OOS` | `3.54` | `0.9545 / 0.9547` | `0.7281 / 0.7351` | `9 / 12` | `CLEAN_LOCK15_3R` (`-2.38` · `1.0000 / 1.0000`) |
+| `2021–2026 Reference` | `3.51` | `0.3276 / 0.3129` | `0.3276 / 0.3129` | `0 / 12` | `CLEAN_LOCK15_3R` (`0.61` · `0.3276 / 0.3129` — fails even in dev period) |
+| `2016–2026 Full 11Y` | `3.63` | `0.7892 / 0.7893` | `0.4807 / 0.4851` | `9 / 12` | `CLEAN_LOCK15_3R` (`-0.68` · `1.0000 / 1.0000`); `BASE_Solo_C2` (`0.18` · `0.7892 / 0.7893`) |
+
+- **Combined `M = 88` Pool (`66` Public + `12` XAU + `10` NQ, `N_eff_PR = 7.45`):** Hansen SPA eliminates `9–14` negative/poor variants; **all XAU Core V2 variants report `p_RW = 1.0000`** under both `block_size = 5` and `block_size = 20`.

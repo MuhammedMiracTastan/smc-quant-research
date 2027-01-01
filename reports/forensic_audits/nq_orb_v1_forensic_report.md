@@ -582,3 +582,20 @@ Read-only diagnostics on frozen `T2_65 | LOCK15_3R | 1.0% Fix10K` (no new filter
 - In **`2016–2021 (Blind OOS)`**, **9 out of 9 terciles** across all three causal features were negative under `FTMO$0`.
 - In **`2022–2026 (Reference)`**, **9 out of 9 terciles** across all three causal features were positive under both `0.0x` and `FTMO$0`.
 - Complete sign reversal example: **`High Daily ATR(14)% [t-1]`** was the **worst** bucket in `2016–2021` (`PF 0.68`, `SL 70.00%`, `-$4,012.64`) and the **best** bucket in `2022–2026` (`PF 1.43`, `SL 52.78%`, `+$3,384.15`). No single volatility or volume regime separates edge consistently across the two periods.
+
+---
+
+## 8. Addendum: Correlation-Aware Multiple Testing (WRC, Hansen SPA & Romano-Wolf StepM)
+
+> Joint time-indexed Circular Block Bootstrap (`B = 10,000`, `block_size = 5 & 20`, `seed = 42`, Newey-West Bartlett HAC studentized) on the real aligned `NQ ORB V11` panel (`M = 10`, `FTMO$0` & `Low$1.5` real Bid+Ask M1 returns).
+
+| Period (`M = 10`) | Cost Profile | `p_WRC` (`blk5 / blk20`) | `p_SPA_Cons` (`blk5 / blk20`) | SPA Eliminated | `T2_65_LOCK15_3R` (`Ann. Sharpe` · `p_RW blk5 / blk20`) |
+| --- | --- | --- | --- | ---: | --- |
+| `2016–2021 Blind OOS` | `FTMO$0` | — | — | `10 / 10` | `-1.01` · `1.0000 / 1.0000` |
+| `2016–2021 Blind OOS` | `Low$1.5` | — | — | `10 / 10` | `-1.55` · `1.0000 / 1.0000` |
+| `2022–2026 Reference` | `FTMO$0` | — | — | — | `1.15` · `0.0295 / 0.0197` |
+| `2022–2026 Reference` | `Low$1.5` | — | — | — | `0.98` · `0.0663 / 0.0486` *(borderline)* |
+| `2016–2026 Full 11Y` | `FTMO$0` | `0.7685 / 0.7644` | — | — | `0.05` · `0.7685 / 0.7644` |
+| `2016–2026 Full 11Y` | `Low$1.5` | `0.9774 / 0.9746` | `1.0000` | `5 / 10` | `-0.32` · `0.9829 / 0.9803` |
+
+- **Combined `M = 88` Pool (`66` Public + `12` XAU + `10` NQ, `N_eff_PR = 7.45`):** **All NQ ORB V11 variants are rejected with `p_RW = 0.9937–1.0000`**, reinforcing the `REJECTED` verdict.
