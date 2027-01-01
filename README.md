@@ -7,6 +7,22 @@
 
 ---
 
+## Forensic Audit Update (11Y Real M1 Bid/Ask + True Backward Blind OOS): Both Strategies REJECTED
+
+> **Important Transparency Notice:** The original MT5 M5/M15 backtests listed in Section 2 below are preserved strictly as **historical research records**. Independent 11-year (`2016–2026`) real Dukascopy Bid+Ask M1 forensic auditing executed via [`quant-strategy-lab`](https://github.com/MuhammedMiracTastan/quant-strategy-lab) **rejected both strategies** — neither is deployed to live or funded capital.
+
+| Strategy | Legacy M5/M15 Claim | Real M1 Ask Reference | True Backward Blind OOS | Full 11Y (`2016–2026`) | Root Cause | Verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| **XAU Core Pro V2** (`V2_T4_CLEAN`, `LOCK15_3R`, `1.0%`) | `PF 1.59–1.60`, `+$25,198` (`$26,179` T4) | `2021–26 ECN7`: `N=600`, `PF 1.13`, `+$5,458`, `BE 0.93 bps/side` | `2016–20`: `0.0x PF 0.76 (-$5,205)` · `1.0x ECN7 PF 0.58 (-$7,506)`, `0/5 yrs` | `N=1,090`, `PF 0.77 (-$6,252)`, `DSR 0.000`, `MaxUW >3,925d` | Legacy `v13` `SL_BEFORE_FILL` bug (`68–122` hidden `-1R` losses) + regime overfit + low-vol `Spread/SL` drag | **`REJECTED (Archived for Research Transparency)`** |
+| **NQ ORB Pro V1 / V11** (`T2_65`, `LOCK15_3R`, `1.0%`) | `PF 1.39`, `+$7,967` ECN (`+$12,661` Low) | `2022–26 FTMO$0`: `N=432`, `PF 1.29`, `+$11,046` (`Low$1.5`: `PF 1.24`, `+$8,690`) | `2016–21`: `0.0x PF 0.92 (-$2,314)` · `FTMO$0 PF 0.77 (-$5,335)`, `1/6 yrs` | `N=943`, `FTMO$0 PF 1.00 (-$188)`, `DSR 0.001`, `MaxUW 3,644d` (`Low$1.5`: `PF 0.87, -$4,156`) | Legacy `v11` `SL_BEFORE_FILL` bug (`30–73` hidden `-1R` losses) + regime overfit (`9/9` tercile sign flip; `44.8%` of `2022–26` net from `2024`) + low-price `Spread/SL` drag | **`REJECTED (Archived for Research Transparency)`** |
+
+- **Full 11Y Forensic Audit Reports:**
+  - [`reports/forensic_audits/xau_core_v2_forensic_report.md`](reports/forensic_audits/xau_core_v2_forensic_report.md)
+  - [`reports/forensic_audits/nq_orb_v1_forensic_report.md`](reports/forensic_audits/nq_orb_v1_forensic_report.md)
+- **Audit Engine:** [`quant-strategy-lab`](https://github.com/MuhammedMiracTastan/quant-strategy-lab) (hybrid C++20/Python side-aware Bid/Ask M1 simulator, conservative same-M1-bar priorities, DSR/BH-FDR, Breakeven Slippage, and C++20 `10,000`-iter Circular Block Bootstrap).
+
+---
+
 ## 1. Metodoloji & Anti-Overfitting Protokolü
 
 - **Sıfır Lookahead & Nedensel MTF Hizalama:** Ham M5 barları `Europe/Athens -> UTC -> America/New_York (TZ_NY, DST uyumlu)` zaman dilimine çevrilir. `M15`, `H1`, `H4` ve `D1` barları `label='left', closed='left'` kuralıyla üretilir ve `htf_close_ts <= ltf_ts` koşuluyla birleştirilir.
@@ -24,6 +40,8 @@
 ---
 
 ## 2. Final Strateji Portföyü (Doğrulanmış Backtest Özeti)
+
+> _Tarihsel Arşiv Notu: Aşağıdaki tablo orijinal MT5 M5/M15 faz çıktılarını korur. `XAU Core Pro V2` ve `NQ ORB Pro V1 / V11`, yukarıdaki **Forensic Audit Update** kapsamında 11 yıllık gerçek M1 Bid/Ask kör OOS denetiminden **geçemeyip reddedilmiştir**._
 
 Aşağıdaki tüm metrikler proje içi rapor dosyalarından birebir alınmıştır (`$10,000` ayrı bakiye, `$7/lot` ECN dahil):
 
@@ -55,6 +73,7 @@ Aşağıdaki tüm metrikler proje içi rapor dosyalarından birebir alınmışt�
 ```text
 smc-quant-research/
 ├── README.md                        # Portföy özeti ve mimari doküman
+├── reports/forensic_audits/         # 11Y real-Ask M1 forensic audit reports (XAU V2 & NQ V11)
 ├── RESEARCH_LOG.md                  # Faz 0–5 kabul/ret ve forward-test günlüğü
 ├── .gitignore                       # Ham veri, gizli anahtar ve derleme artıkları
 │
